@@ -168,7 +168,7 @@ func setupPostgresDatabase() *sql.DB {
 	if dbURL == "" {
 		panic("GFLOW_DATABASE_URL must be set when using POSTGRES")
 	}
-	slog.Info("Using Postgres database", "url", dbURL)
+	slog.Info("Using Postgres database", "url", redactDSN(dbURL))
 	slog.Info("Running migrations")
 	if err := runMigrationsFromEmbed("postgres", dbURL); err != nil {
 		slog.Error("DB migration failed", "error", err)
@@ -224,7 +224,7 @@ func setupMysqlDatabase() *sql.DB {
 		panic("GFLOW_DATABASE_URL must start with 'mysql://' for MySQL")
 	}
 
-	slog.Info("Using MySQL database", "url", dbURL)
+	slog.Info("Using MySQL database", "url", redactDSN(dbURL))
 	slog.Info("Running migrations")
 	if err := runMigrationsFromEmbed("mysql", dbURL); err != nil {
 		slog.Error("DB migration failed", "error", err)
