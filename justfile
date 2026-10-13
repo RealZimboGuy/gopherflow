@@ -10,6 +10,9 @@ update-version:
     # Update only the Docker image version in README
     sed -i '' -E 's|(juliangpurse/gopherflow:)[0-9]+\.[0-9]+\.[0-9]+|\1{{VERSION}}|g' README.md
 
+    # Update the demo image in the Postgres compose quickstart
+    sed -i '' -E 's|(juliangpurse/gopherflow:)[0-9]+\.[0-9]+\.[0-9]+|\1{{VERSION}}|g' docker-compose.yml
+
     # Update only the go-get module line in README
     sed -i '' -E 's|(github\.com/RealZimboGuy/gopherflow@)v?[0-9]+\.[0-9]+\.[0-9]+|\1v{{VERSION}}|g' README.md
 
