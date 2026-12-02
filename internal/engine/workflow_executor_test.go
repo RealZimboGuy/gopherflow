@@ -344,3 +344,40 @@ func TestRunWorkflowCountsPanic(t *testing.T) {
 		t.Errorf("Snapshot() = %+v, want Errors 1, RunsFinished 1", s)
 	}
 }
+
+// nilOnErrorWorkflow returns (nil, err) from a state, the usual Go shape for a failure.
+type nilOnErrorWorkflow struct {
+	MockWorkflow
+}
+
+func (m *nilOnErrorWorkflow) Step1(ctx context.Context) (*models.NextState, error) {
+	return nil, errors.New("something went wrong")
+}
+
+func TestRunWorkflow_NilNextStateWithErrorIsRetried(t *testing.T) {
+	retryCalled := false
+	var statuses []string
+	repo := &MockWorkflowRepo{
+		IncrementRetryCounterAndSetNextActivationFunc: func(id int64, activation time.Time) error {
+			retryCalled = true
+			return nil
+		},
+		UpdateWorkflowStatusFunc: func(id int64, status string) error {
+			statuses = append(statuses, status)
+			return nil
+		},
+	}
+
+	wf := &nilOnErrorWorkflow{MockWorkflow{WorkflowData: domain.Workflow{ID: 1, State: "Step1"}}}
+
+	RunWorkflow(context.Background(), wf, repo, &MockWorkflowActionRepo{}, 1, "worker1", nil)
+
+	if !retryCalled {
+		t.Error("a state returning (nil, err) was not scheduled for a retry")
+	}
+	for _, s := range statuses {
+		if s == "ERROR" {
+			t.Error("a state returning (nil, err) put the workflow in ERROR; want a retry")
+		}
+	}
+}

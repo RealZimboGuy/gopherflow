@@ -127,10 +127,8 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 			}
 		}
 
-		if ns == nil {
-			panic(fmt.Sprintf("method %s did not return a NextState as first value", currentState))
-		}
-		// Second return value = error
+		// Second return value = error. It is checked before the NextState, so a
+		// state may return (nil, err) and still be retried.
 		var callErr error
 		if !results[1].IsNil() {
 			callErr = results[1].Interface().(error)
@@ -138,6 +136,10 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 		if callErr != nil {
 			processStateExecutionError(ctx, w, r, wa, executorID, workerID, currentState, callErr, stats)
 			return
+		}
+
+		if ns == nil {
+			panic(fmt.Sprintf("method %s did not return a NextState as first value", currentState))
 		}
 
 		nextState := ns.Name
