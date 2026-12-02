@@ -251,12 +251,48 @@ counts from the moment of archiving. If you do not want this, set
 and `maxActionsPerWorkflow` on the maintenance instance (to `0` to turn them off)
 before it runs again.
 
+### Users and roles
+
+Every user has one of two roles, set when the user is created or edited on the
+Users tab:
+
+- **Admin** can do everything: create workflows, change a workflow's state or
+  state variables, restore archived workflows, manage users, and see the
+  Settings page.
+- **Read only** can look but not change. A read-only user can see the dashboard,
+  search (live and archive), workflow details with their actions and state
+  variables, definitions and executors. They cannot create a workflow, update a
+  state or state variable, restore an archived workflow, or see the Users and
+  Settings tabs. The console hides those controls, and the server refuses the
+  request regardless: the answer is `403` with `Forbidden: read-only user`.
+  `POST /api/workflows/search` is a read and works for a read-only user.
+
+The role applies to a user's API key as well as the console login, so an API
+key belonging to a read-only user can call every `GET` endpoint (except
+`/api/users`) and the search, but gets `403` on every endpoint that creates or
+changes data and on all of `/api/users`. The role is read from the database on
+each request, so demoting a user takes effect on their next request, including
+for a session that is already signed in.
+
+In the console the role is a required choice and defaults to "Read only". In
+the API, `POST /api/users` takes `"role": "ADMIN"` or `"role": "READ_ONLY"`; if
+`role` is left out the user is created as `ADMIN`, so existing API clients keep
+working, and any other value is a `400`. `GET /api/users` and the Users tab show
+each user's role. GopherFlow will not let you delete, disable or demote the
+last enabled admin (the API answers `409`, the console shows the message).
+
+**Upgrading.** The release adds migration 000006, which adds a `role` column to
+`users`. Every existing user, including the seeded `admin`, becomes an Admin, so
+nothing changes for them until you set someone to Read only. On Postgres the
+migration also moves the `users` id sequence past the seeded admin, which fixes
+a duplicate key error when creating the first user on a fresh database.
+
 ## REST API
 
 GopherFlow provides a REST API for programmatic interaction with workflows. A Postman collection is available in the `postman` directory to help you get started:
 
 - **Collection File**: in the `postman/` directory
-- **API Key Authentication**: All endpoints use an `X-API-Key` header for authentication, check users tab in the web ui for the api key
+- **API Key Authentication**: All endpoints use an `X-API-Key` header for authentication, check users tab in the web ui for the api key. A key carries the role of its user: see [Users and roles](#users-and-roles)
 
 ### Available Endpoints:
 
