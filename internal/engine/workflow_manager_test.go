@@ -181,3 +181,41 @@ func TestRegisterWorkflowDefinitions(t *testing.T) {
 
 // Ensure MockWorkflow satisfies core.Workflow (it was improved in workflow_executor_test.go)
 // We rely on MockWorkflow being available in the package test build.
+
+// A node must not claim, and must not crash on, a workflow whose type it has no code for.
+func TestPollSkipsWorkflowTypesThisNodeDoesNotHave(t *testing.T) {
+	workflowQueue = make(chan core.Workflow, 10)
+	defer func() { close(workflowQueue) }()
+
+	var claimed []int64
+	wfRepo := &MockWorkflowRepo{
+		FindPendingWorkflowsFunc: func(size int, executorGroup string) (*[]domain.Workflow, error) {
+			return &[]domain.Workflow{
+				{ID: 1, WorkflowType: "SomeoneElsesWorkflow"},
+				{ID: 2, WorkflowType: "MockWorkflow"},
+			}, nil
+		},
+		MarkWorkflowAsScheduledForExecutionFunc: func(id int64, executorId int64, modified time.Time) bool {
+			claimed = append(claimed, id)
+			return true
+		},
+	}
+	registry := map[string]func() core.Workflow{
+		"MockWorkflow": func() core.Workflow { return &MockWorkflow{} },
+	}
+	wm := NewWorkflowManager(wfRepo, &MockWorkflowActionRepo{}, nil, nil, nil, &registry, nil)
+
+	wm.pollAndRunWorkflows(context.Background())
+
+	if len(claimed) != 1 || claimed[0] != 2 {
+		t.Errorf("claimed workflows %v, want only [2]: the unknown type must be left for another node", claimed)
+	}
+	select {
+	case wf := <-workflowQueue:
+		if wf.GetWorkflowData().ID != 2 {
+			t.Errorf("queued workflow %d, want 2", wf.GetWorkflowData().ID)
+		}
+	default:
+		t.Error("the workflow this node does know was not queued")
+	}
+}

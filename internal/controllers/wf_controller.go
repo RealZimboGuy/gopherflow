@@ -462,6 +462,10 @@ func (c *WorkflowsController) handleUpdateWorkflowState(w http.ResponseWriter, r
 		http.Error(w, "state is required", http.StatusBadRequest)
 		return
 	}
+	if workflowIsRunning(wf) {
+		http.Error(w, errWorkflowExecuting, http.StatusConflict)
+		return
+	}
 	// Acquire lock via LockWorkflowByModified with current modified
 	// We first update next activation to now (or provided) and set IN_PROGRESS status atomically guarding by modified
 	next := time.Now()
@@ -536,6 +540,10 @@ func (c *WorkflowsController) handleUpdateWorkflowStateAndWait(w http.ResponseWr
 		return
 	}
 
+	if workflowIsRunning(wf) {
+		http.Error(w, errWorkflowExecuting, http.StatusConflict)
+		return
+	}
 	// Acquire lock via LockWorkflowByModified with current modified
 	// We first update next activation to now (or provided) and set IN_PROGRESS status atomically guarding by modified
 	next := time.Now()
@@ -724,6 +732,16 @@ func contains(arr []string, val string) bool {
 
 // requestUsername is the authenticated user of r, as set by the auth middleware for both console sessions and
 // API keys, or "unknown" when the request carries none. It names who did something in a workflow's action log.
+// errWorkflowExecuting is returned for a manual change to a workflow a worker holds.
+const errWorkflowExecuting = "workflow is executing, try again"
+
+// workflowIsRunning reports whether a worker has claimed the workflow and not yet let go of it.
+// A manual change made then would be overwritten when the worker finishes. Claiming and starting
+// both change modified, so the modified-guarded lock that follows closes the gap after this check.
+func workflowIsRunning(wf *domain.Workflow) bool {
+	return wf.Status == "SCHEDULED" || wf.Status == "EXECUTING"
+}
+
 func requestUsername(r *http.Request) string {
 	if u, ok := r.Context().Value(core.CtxKeyUsername).(string); ok && u != "" {
 		return u

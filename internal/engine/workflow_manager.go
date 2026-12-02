@@ -33,6 +33,7 @@ type WorkflowManager struct {
 	wakeup             chan struct{}
 	clock              core.Clock
 	builtIn            map[string]bool
+	unknownTypes       map[string]bool // type names already warned about; used by the poll loop only
 }
 
 // MarkBuiltIn records that the framework itself registered the workflow type name, so operators
@@ -409,6 +410,12 @@ func (wm *WorkflowManager) pollAndRunWorkflows(ctx context.Context) {
 
 	for _, wf := range *workflows {
 
+		// A type this node has no code for is left unclaimed, so a node that does have it can run it.
+		if _, known := (*wm.WorkflowRegistry)[wf.WorkflowType]; !known {
+			wm.warnUnknownType(ctx, wf.WorkflowType)
+			continue
+		}
+
 		// first we mark the workflow as running
 		slog.InfoContext(ctx, "Marking workflow as scheduled for execution", "business_key", wf.BusinessKey, "externalId", wf.ExternalID)
 		exclusiveLock := wm.WorkflowRepo.MarkWorkflowAsScheduledForExecution(wf.ID, wm.executorID, wf.Modified)
@@ -432,6 +439,18 @@ func (wm *WorkflowManager) pollAndRunWorkflows(ctx context.Context) {
 		// RunWorkflow(wf) // call your workflow runner here
 	}
 
+}
+
+// warnUnknownType logs once per type name: the same rows come back on every poll until another node takes them.
+func (wm *WorkflowManager) warnUnknownType(ctx context.Context, name string) {
+	if wm.unknownTypes == nil {
+		wm.unknownTypes = map[string]bool{}
+	}
+	if wm.unknownTypes[name] {
+		return
+	}
+	wm.unknownTypes[name] = true
+	slog.WarnContext(ctx, "Skipping workflows of a type this node has not registered; another node must run them", "workflow_type", name)
 }
 
 func createWorkflow(wm *WorkflowManager, name string) (core.Workflow, error) {
