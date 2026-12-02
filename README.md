@@ -123,12 +123,12 @@ The Executors page shows one live card per running node, refreshed every 15
 seconds: busy workers out of capacity, queue depth, the workflows it is running
 right now (each links to its details), and a short graph of finished runs and
 errors covering the last 60 minutes. Nodes that have stopped are collapsed
-into an expandable section underneath, with their lifetime totals. Each node writes one row to the `executor_stats` table per flush
+into an expandable section underneath, with their runs within the retention period. Each node writes one row to the `executor_stats` table per flush
 interval, and rows older than the retention period are deleted automatically.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `GFLOW_ENGINE_STATS_FLUSH_INTERVAL` | `60s` | How often each node writes an `executor_stats` row (a Go duration, minimum `1s`) |
+| `GFLOW_ENGINE_STATS_FLUSH_INTERVAL` | `60s` | How often each node writes an `executor_stats` row (a Go duration, `1s` to `60s`) |
 | `GFLOW_ENGINE_STATS_RETENTION_DAYS` | `7` | How many days of `executor_stats` rows to keep |
 
 ## REST API
