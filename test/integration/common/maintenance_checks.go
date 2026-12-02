@@ -38,6 +38,9 @@ func RunMaintenanceChecks(t *testing.T, db *sql.DB, baseURL string) {
 	m.readArchive(archivedID)
 	m.restoreRoundTrip(archivedID)
 	m.repositoryChecks()
+	m.restoreRefusedOnDuplicateExternalID()
+	m.restoreOrphanedChild()
+	m.consoleRestore()
 }
 
 type maintenanceCheck struct {
@@ -229,6 +232,9 @@ func (m *maintenanceCheck) archiveEndToEnd() int64 {
 		return m.count(`SELECT COUNT(*) FROM workflow_actions WHERE workflow_id = ? AND type = 'LOG' AND text LIKE '%Archived:%'`, m.maintID) > 0
 	})
 	if n := m.count(`SELECT COUNT(*) FROM workflow WHERE id = ?`, liveID); n != 1 {
+		t.Errorf("the live old workflow %d left the live table", liveID)
+	}
+	if n := m.count(`SELECT COUNT(*) FROM workflow_archive WHERE id = ?`, liveID); n != 0 {
 		t.Errorf("the live old workflow %d was archived", liveID)
 	}
 	if n := m.count(`SELECT COUNT(*) FROM workflow WHERE id = ?`, m.maintID); n != 1 {
@@ -237,12 +243,16 @@ func (m *maintenanceCheck) archiveEndToEnd() int64 {
 	return id
 }
 
-// createLiveOld inserts a NEW workflow in a group nobody serves, modified 40 days ago.
+// createLiveOld inserts an IN_PROGRESS workflow in the group the app serves,
+// modified 40 days ago, with a far-future next_activation so the engine never
+// runs it. Only the status guard keeps maintenance from archiving it.
 func (m *maintenanceCheck) createLiveOld() int64 {
 	old := time.Now().UTC().Add(-40 * 24 * time.Hour)
 	wf := &domain.Workflow{
-		Status: "NEW", Created: old, Modified: old, ExecutorGroup: repoGroup,
-		WorkflowType: "QuickWorkflow", ExternalID: "maintenance-check-live-old", State: "Init",
+		Status: "IN_PROGRESS", Created: old, Modified: old,
+		NextActivation: sql.NullTime{Time: time.Now().UTC().Add(5 * 365 * 24 * time.Hour), Valid: true},
+		ExecutorGroup:  "default",
+		WorkflowType:   "QuickWorkflow", ExternalID: "maintenance-check-live-old", State: "Init",
 	}
 	if _, err := m.workflows.Save(wf); err != nil {
 		m.t.Fatalf("save live old workflow: %v", err)
@@ -471,6 +481,110 @@ func (m *maintenanceCheck) repositoryChecks() {
 	}
 	if deleted, err = m.archive.TrimActions(repoGroup, 5, 100); err != nil || deleted != 0 {
 		t.Errorf("second TrimActions = %d, %v, want 0", deleted, err)
+	}
+}
+
+// saveArchived saves an old FINISHED workflow with one action in repoGroup and archives it.
+func (m *maintenanceCheck) saveArchived(ext string, parent *int64) int64 {
+	t := m.t
+	old := time.Now().UTC().Add(-40 * 24 * time.Hour)
+	wf := &domain.Workflow{
+		Status: "FINISHED", Created: old, Modified: old, ExecutorGroup: repoGroup,
+		WorkflowType: "QuickWorkflow", ExternalID: ext, State: "Init",
+	}
+	if parent != nil {
+		wf.ParentWorkflowID = sql.NullInt64{Int64: *parent, Valid: true}
+	}
+	if _, err := m.workflows.Save(wf); err != nil {
+		t.Fatalf("save %s: %v", ext, err)
+	}
+	if _, err := m.actions.Save(&domain.WorkflowAction{WorkflowID: wf.ID, Type: "LOG", Name: "check", Text: "x", DateTime: time.Now().UTC()}); err != nil {
+		t.Fatalf("save action: %v", err)
+	}
+	return wf.ID
+}
+
+func (m *maintenanceCheck) archiveOne(id int64) {
+	m.t.Helper()
+	n, err := m.archive.ArchiveBatch(repoGroup, time.Now().UTC().Add(-30*24*time.Hour), 100)
+	if err != nil || n != 1 || m.count(`SELECT COUNT(*) FROM workflow_archive WHERE id = ?`, id) != 1 {
+		m.t.Fatalf("archiving %d: moved %d, %v", id, n, err)
+	}
+}
+
+// restore is refused with 409 when a live workflow has the same external id.
+func (m *maintenanceCheck) restoreRefusedOnDuplicateExternalID() {
+	t := m.t
+	const ext = "repo-duplicate-external-id"
+	id := m.saveArchived(ext, nil)
+	m.archiveOne(id)
+	now := time.Now().UTC()
+	live := &domain.Workflow{
+		Status: "IN_PROGRESS", Created: now, Modified: now, ExecutorGroup: repoGroup,
+		WorkflowType: "QuickWorkflow", ExternalID: ext, State: "Init",
+	}
+	if _, err := m.workflows.Save(live); err != nil {
+		t.Fatalf("save live duplicate: %v", err)
+	}
+	code, body := m.do("POST", fmt.Sprintf("/api/workflows/%d/restore", id), nil)
+	if code != http.StatusConflict {
+		t.Errorf("restore with duplicate external id = %d %s, want 409", code, body)
+	}
+	if m.count(`SELECT COUNT(*) FROM workflow_archive WHERE id = ?`, id) != 1 || m.count(`SELECT COUNT(*) FROM workflow WHERE id = ?`, id) != 0 {
+		t.Errorf("refused restore changed the tables for workflow %d", id)
+	}
+	if m.count(`SELECT COUNT(*) FROM workflow_actions_archive WHERE workflow_id = ?`, id) != 1 {
+		t.Errorf("refused restore lost the archived action")
+	}
+}
+
+// a child whose parent exists in neither table restores with a NULL parent link.
+func (m *maintenanceCheck) restoreOrphanedChild() {
+	t := m.t
+	parent := m.saveArchived("repo-orphan-parent", nil)
+	child := m.saveArchived("repo-orphan-child", &parent)
+	m.archiveOne(child)
+	m.archiveOne(parent)
+	for _, q := range []string{
+		`DELETE FROM workflow_actions_archive WHERE workflow_id = ?`,
+		`DELETE FROM workflow_archive WHERE id = ?`,
+	} {
+		if _, err := m.db.Exec(m.q(q), parent); err != nil {
+			t.Fatalf("remove archived parent: %v", err)
+		}
+	}
+	if err := m.archive.Restore(child, "maintenance-check"); err != nil {
+		t.Fatalf("Restore orphaned child: %v", err)
+	}
+	if m.count(`SELECT COUNT(*) FROM workflow WHERE id = ? AND parent_workflow_id IS NULL`, child) != 1 {
+		t.Errorf("restored child %d should be live with a NULL parent_workflow_id", child)
+	}
+	if m.count(`SELECT COUNT(*) FROM workflow WHERE id = ?`, parent) != 0 {
+		t.Errorf("the missing parent appeared in the live table")
+	}
+}
+
+// the console restore route redirects and the workflow is live again.
+func (m *maintenanceCheck) consoleRestore() {
+	t := m.t
+	id := m.saveArchived("repo-console-restore", nil)
+	m.archiveOne(id)
+	client := &http.Client{
+		Timeout:       15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	req, _ := http.NewRequest("POST", fmt.Sprintf("%s/details/%d/restore", m.base, id), nil)
+	req.Header.Set("X-API-Key", testAPIKey)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("POST /details/%d/restore: %v", id, err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != fmt.Sprintf("/details/%d", id) {
+		t.Errorf("console restore = %d Location %q, want 303 /details/%d", resp.StatusCode, resp.Header.Get("Location"), id)
+	}
+	if m.count(`SELECT COUNT(*) FROM workflow WHERE id = ?`, id) != 1 || m.count(`SELECT COUNT(*) FROM workflow_archive WHERE id = ?`, id) != 0 {
+		t.Errorf("workflow %d is not live after the console restore", id)
 	}
 }
 
