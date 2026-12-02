@@ -52,6 +52,16 @@ func dateBeforeNow(column string, clock core.Clock) string {
 	}
 }
 
+// dateOnOrAfterPlaceholder returns a DB-specific predicate that checks the
+// column is >= the bound parameter at the given placeholder index. SQLite
+// coerces both sides via julianday() so differing text formats compare correctly.
+func dateOnOrAfterPlaceholder(column string, idx int) string {
+	if config.GetSystemSettingString(config.DATABASE_TYPE) == config.DATABASE_TYPE_SQLLITE {
+		return fmt.Sprintf("julianday(%s) >= julianday(%s)", column, placeholder(idx))
+	}
+	return fmt.Sprintf("%s >= %s", column, placeholder(idx))
+}
+
 func supportsReturning() bool {
 	return config.GetSystemSettingString(config.DATABASE_TYPE) == config.DATABASE_TYPE_POSTGRES
 }

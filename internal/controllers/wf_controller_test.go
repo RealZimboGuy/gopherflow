@@ -128,7 +128,8 @@ func (m *MockDefinitionRepo) Save(def *domain.WorkflowDefinition) error { return
 type MockExecutorRepo struct {
 	GetExecutorsByLastActiveFunc func(limit int) ([]*domain.Executor, error)
 	SaveFunc                     func(e *domain.Executor) (int64, error)
-	UpdateLastActiveFunc         func(id int64, ts time.Time) error
+	UpdateHeartbeatFunc          func(id int64, ts time.Time, busyWorkers int, queueDepth int) error
+	GetExecutorsActiveSinceFunc  func(since time.Time) ([]*domain.Executor, error)
 }
 
 func (m *MockExecutorRepo) Save(e *domain.Executor) (int64, error) {
@@ -137,11 +138,17 @@ func (m *MockExecutorRepo) Save(e *domain.Executor) (int64, error) {
 	}
 	return 1, nil
 }
-func (m *MockExecutorRepo) UpdateLastActive(id int64, ts time.Time) error {
-	if m.UpdateLastActiveFunc != nil {
-		return m.UpdateLastActiveFunc(id, ts)
+func (m *MockExecutorRepo) UpdateHeartbeat(id int64, ts time.Time, busyWorkers int, queueDepth int) error {
+	if m.UpdateHeartbeatFunc != nil {
+		return m.UpdateHeartbeatFunc(id, ts, busyWorkers, queueDepth)
 	}
 	return nil
+}
+func (m *MockExecutorRepo) GetExecutorsActiveSince(since time.Time) ([]*domain.Executor, error) {
+	if m.GetExecutorsActiveSinceFunc != nil {
+		return m.GetExecutorsActiveSinceFunc(since)
+	}
+	return nil, nil
 }
 func (m *MockExecutorRepo) GetExecutorsByLastActive(limit int) ([]*domain.Executor, error) {
 	if m.GetExecutorsByLastActiveFunc != nil {

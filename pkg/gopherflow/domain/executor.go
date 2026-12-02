@@ -10,4 +10,12 @@ type Executor struct {
 	Name       string    // TEXT
 	Started    time.Time // TIMESTAMP
 	LastActive time.Time // TIMESTAMP
+
+	// Zero values mean "unknown" and are stored as NULL.
+	Group         string // TEXT
+	WorkerCount   int    // INT
+	QueueCapacity int    // INT
+	Version       string // TEXT
+	BusyWorkers   int    // INT, latest heartbeat
+	QueueDepth    int    // INT, latest heartbeat
 }

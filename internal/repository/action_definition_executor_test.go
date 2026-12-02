@@ -227,7 +227,7 @@ func TestExecutorSaveKeepsExplicitTimestamps(t *testing.T) {
 	}
 }
 
-func TestExecutorUpdateLastActive(t *testing.T) {
+func TestExecutorUpdateHeartbeat(t *testing.T) {
 	db, clock := newTestDB(t)
 	repo := NewExecutorRepository(db, clock)
 
@@ -237,8 +237,8 @@ func TestExecutorUpdateLastActive(t *testing.T) {
 	}
 
 	later := clock.Now().Add(time.Hour).UTC()
-	if err := repo.UpdateLastActive(id, later); err != nil {
-		t.Fatalf("UpdateLastActive: %v", err)
+	if err := repo.UpdateHeartbeat(id, later, 9, 2); err != nil {
+		t.Fatalf("UpdateHeartbeat: %v", err)
 	}
 
 	list, err := repo.GetExecutorsByLastActive(10)
@@ -248,8 +248,77 @@ func TestExecutorUpdateLastActive(t *testing.T) {
 	if len(list) != 1 {
 		t.Fatalf("got %d executors, want 1", len(list))
 	}
-	if list[0].LastActive.Before(clock.Now()) {
-		t.Errorf("last active = %v, want it advanced to about %v", list[0].LastActive, later)
+	if diff := list[0].LastActive.Sub(later); diff > time.Second || diff < -time.Second {
+		t.Errorf("last active = %v, want %v", list[0].LastActive, later)
+	}
+	if list[0].BusyWorkers != 9 || list[0].QueueDepth != 2 {
+		t.Errorf("busy/queue = %d/%d, want 9/2", list[0].BusyWorkers, list[0].QueueDepth)
+	}
+}
+
+func TestExecutorSaveStoresCapacityFields(t *testing.T) {
+	db, clock := newTestDB(t)
+	repo := NewExecutorRepository(db, clock)
+
+	if _, err := repo.Save(&domain.Executor{Name: "n1", Group: "reports", WorkerCount: 15, QueueCapacity: 15, Version: "v1.9.1"}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	list, err := repo.GetExecutorsByLastActive(10)
+	if err != nil {
+		t.Fatalf("GetExecutorsByLastActive: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("got %d executors, want 1", len(list))
+	}
+	got := list[0]
+	if got.Group != "reports" || got.WorkerCount != 15 || got.QueueCapacity != 15 || got.Version != "v1.9.1" {
+		t.Errorf("got %+v, want the saved capacity fields", got)
+	}
+}
+
+func TestExecutorLegacyRowScans(t *testing.T) {
+	db, clock := newTestDB(t)
+	repo := NewExecutorRepository(db, clock)
+
+	ts := formatDateInDatabase(clock.Now())
+	if _, err := db.Exec(`INSERT INTO executors (name, started, last_active) VALUES (?, ?, ?)`, "legacy", ts, ts); err != nil {
+		t.Fatalf("raw insert: %v", err)
+	}
+	list, err := repo.GetExecutorsByLastActive(10)
+	if err != nil {
+		t.Fatalf("GetExecutorsByLastActive: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("got %d executors, want 1", len(list))
+	}
+	if list[0].Group != "" || list[0].WorkerCount != 0 || list[0].BusyWorkers != 0 {
+		t.Errorf("legacy row = %+v, want zero values for the new fields", list[0])
+	}
+}
+
+func TestGetExecutorsActiveSince(t *testing.T) {
+	db, clock := newTestDB(t)
+	repo := NewExecutorRepository(db, clock)
+
+	now := clock.Now().UTC()
+	var ids []int64
+	for _, age := range []time.Duration{3 * time.Hour, 30 * time.Minute, 0} {
+		id, err := repo.Save(&domain.Executor{Name: "w"})
+		if err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		if err := repo.UpdateHeartbeat(id, now.Add(-age), 0, 0); err != nil {
+			t.Fatalf("UpdateHeartbeat: %v", err)
+		}
+		ids = append(ids, id)
+	}
+
+	got, err := repo.GetExecutorsActiveSince(now.Add(-time.Hour))
+	if err != nil {
+		t.Fatalf("GetExecutorsActiveSince: %v", err)
+	}
+	if len(got) != 2 || got[0].ID != ids[2] || got[1].ID != ids[1] {
+		t.Fatalf("got %+v, want ids [%d %d] newest first", got, ids[2], ids[1])
 	}
 }
 

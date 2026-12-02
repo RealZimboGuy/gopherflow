@@ -45,7 +45,8 @@ type WorkflowActionRepo interface {
 // ExecutorRepo defines the interface for executor persistence.
 type ExecutorRepo interface {
 	Save(e *domain.Executor) (int64, error)
-	UpdateLastActive(id int64, ts time.Time) error
+	UpdateHeartbeat(id int64, ts time.Time, busyWorkers int, queueDepth int) error
+	GetExecutorsActiveSince(since time.Time) ([]*domain.Executor, error)
 	GetExecutorsByLastActive(limit int) ([]*domain.Executor, error)
 }
 

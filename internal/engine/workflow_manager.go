@@ -331,7 +331,7 @@ func registerExecutorInstance(ctx context.Context, wm *WorkflowManager) {
 		hb := time.NewTicker(30 * time.Second)
 		go func(executorID int64) {
 			for range hb.C {
-				if err := wm.executorRepo.UpdateLastActive(executorID, time.Now()); err != nil {
+				if err := wm.executorRepo.UpdateHeartbeat(executorID, time.Now(), 0, 0); err != nil {
 					slog.Error("Failed to update executor last_active", "executor_id", executorID, "error", err)
 				} else {
 					slog.Debug("Updated executor last_active", "executor_id", executorID)
