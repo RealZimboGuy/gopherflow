@@ -20,7 +20,7 @@
 Write workflows as plain Go structs. Every state transition is persisted to a database you already run — Postgres, MySQL or SQLite — so workflows survive restarts, crashes and deploys, and resume from where they stopped. The engine, the REST API and the web console are a library you import into your own binary: no control-plane cluster, no broker, no sidecar, no separate worker fleet to operate.
 
 ```
-go get github.com/RealZimboGuy/gopherflow@v1.10.1
+go get github.com/RealZimboGuy/gopherflow@v1.11.0
 ```
 
 ## Why GopherFlow
@@ -76,7 +76,7 @@ This starts the demo application with a SQLite database, there are two workflows
         -e GFLOW_DATABASE_TYPE=SQLLITE \
         -e GFLOW_DATABASE_SQLLITE_FILE_NAME=/data/gflow.db \
         -v gflow-data:/data \
-        juliangpurse/gopherflow:1.10.1
+        juliangpurse/gopherflow:1.11.0
 
 Access the web console at http://localhost:8080/
 
@@ -95,7 +95,7 @@ your account is not writable by the container unless you say who to run as:
         -e GFLOW_DATABASE_SQLLITE_FILE_NAME=/data/gflow.db \
         -v "$(pwd):/data" \
         --user $(id -u):$(id -g) \
-        juliangpurse/gopherflow:1.10.1
+        juliangpurse/gopherflow:1.11.0
 
 ### Postgres quickstart (docker compose)
 
@@ -352,6 +352,12 @@ A node skips workflows whose type it has not registered and leaves them for a
 node that has, so nodes running different versions can share a database during
 a rolling deploy.
 
+**Upgrading to 1.11.** There is no migration. Three behaviours change: a state
+that returns `(nil, err)` is now retried like any other error (it used to end the
+workflow in `ERROR`); a manual state change on a running workflow answers `409`
+instead of being silently overwritten; and a lost claim between nodes no longer
+writes a `LOCK_FAILED` action.
+
 ## REST API
 
 GopherFlow provides a REST API for programmatic interaction with workflows. A Postman collection is available in the `postman` directory to help you get started:
@@ -443,7 +449,7 @@ refer to the example application:  https://github.com/RealZimboGuy/gopherflow-ex
 
 ### Specific details
 
-    go get github.com/RealZimboGuy/gopherflow@v1.10.1
+    go get github.com/RealZimboGuy/gopherflow@v1.11.0
 
 a struct that extends the base 
 ```go
