@@ -63,16 +63,40 @@ func TestBarChartSVG(t *testing.T) {
 	if !strings.HasPrefix(s, "<svg") {
 		t.Fatalf("want <svg: %s", s)
 	}
-	if n := strings.Count(s, `fill="#06b6d4"`); n < 2 {
-		t.Errorf("want >=2 cyan rects, got %d", n)
+	if n := strings.Count(s, `fill="#06b6d4"`); n != 2 {
+		t.Errorf("want 2 cyan rects, got %d", n)
 	}
 	if n := strings.Count(s, `fill="#f87171"`); n != 1 {
 		t.Errorf("want 1 red rect, got %d", n)
 	}
-	if strings.Count(s, "<title>") < 3 {
-		t.Errorf("want titles: %s", s)
+	if n := strings.Count(s, "<title>"); n != 2 {
+		t.Errorf("want one title per non-empty bar (2), got %d: %s", n, s)
+	}
+	for _, want := range []string{"<title>2 runs, 0 errors</title>", "<title>4 runs, 1 errors</title>"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q: %s", want, s)
+		}
 	}
 	assertNoNaN(t, s)
+
+	// Errors are a subset of runs: the tallest bar is the runs value alone, so
+	// 4 runs with 1 error fills the full height (36 of 40) and the red part
+	// sits on top of 3 runs of cyan.
+	s = string(barChartSVG([]int{4}, []int{1}, 40))
+	if !strings.Contains(s, `y="13.0" width="598.0" height="27.0" fill="#06b6d4"`) {
+		t.Errorf("cyan part should be 3 of 4 runs tall: %s", s)
+	}
+	if !strings.Contains(s, `y="4.0" width="598.0" height="9.0" fill="#f87171"`) {
+		t.Errorf("red part should be 1 of 4 runs tall and end at the top: %s", s)
+	}
+	// All runs errored: no cyan, red fills the bar; errors above runs are clamped.
+	s = string(barChartSVG([]int{4}, []int{9}, 40))
+	if strings.Contains(s, `fill="#06b6d4"`) || !strings.Contains(s, `y="4.0" width="598.0" height="36.0" fill="#f87171"`) {
+		t.Errorf("all-error bar wrong: %s", s)
+	}
+	if !strings.Contains(s, "<title>4 runs, 4 errors</title>") {
+		t.Errorf("clamped tooltip wrong: %s", s)
+	}
 
 	s = string(barChartSVG([]int{1, 2}, nil, 40))
 	if !strings.Contains(s, "<rect") {

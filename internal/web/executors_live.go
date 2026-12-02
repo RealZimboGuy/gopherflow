@@ -88,7 +88,8 @@ func (wc *WebController) executorsLiveHandler(w http.ResponseWriter, r *http.Req
 		}
 	}
 	if len(stoppedIDs) > 0 {
-		if in.RunTotals, err = wc.manager.ExecutorRunTotals(stoppedIDs); err != nil {
+		// Only the newest stopped executors are listed, so only they need totals.
+		if in.RunTotals, err = wc.manager.ExecutorRunTotals(newestIDs(stoppedIDs, maxStoppedRows)); err != nil {
 			slog.Error("Failed to load executor run totals", "error", err)
 			http.Error(w, "Failed to load executor run totals", http.StatusInternalServerError)
 			return
@@ -123,18 +124,20 @@ type executorsLiveInput struct {
 	Executors     []*domain.Executor    // heartbeat within the last 48h
 	Stats         []domain.ExecutorStat // last 60 minutes, any executor
 	Executing     []domain.Workflow     // EXECUTING on live executors, longest in step first
-	RunTotals     map[int64]int64       // lifetime runs, stopped executors
-	OverdueCount  int
+	RunTotals     map[int64]int64       // retained runs, newest stopped executors
+	OverdueCount  int                   // capped at overdueDisplayCap+1
 	OverdueOldest sql.NullTime
 }
 
 type executorsLiveVM struct {
 	LiveCount, RegisteredCount      int
-	BusyTotal, WorkerTotal, BusyPct int
+	BusyTotal, WorkerTotal, BusyPct int // busy workers at last heartbeat
+	PeakTotal                       int // sum of live nodes' PeakBusy
 	RunsPerMin                      int
 	ThroughputSpark, ClusterChart   template.HTML
 	Errors15, Retries15, Repairs15  int
 	OverdueCount                    int
+	OverdueText                     string // OverdueCount, or "10000+" past the cap
 	OverdueOldest                   string // "" when none, else e.g. "9s"
 	Nodes                           []nodeCardVM
 	Stopped                         []stoppedRowVM
@@ -144,8 +147,9 @@ type nodeCardVM struct {
 	ID                             int64
 	Name, Group, Version           string // "–" when unknown
 	Uptime, LastAlive              string
-	Busy, WorkerCount              int
-	Slots                          []bool // len == WorkerCount, true = busy, clamped
+	Busy, WorkerCount              int      // Busy is the heartbeat sample
+	PeakBusy                       int      // max busy in the last 2 min, at least Busy
+	Slots                          []string // len == WorkerCount, slotBusy/slotPeak/slotIdle classes
 	KnownCapacity, Hot             bool
 	Queue, QueueCapacity, QueuePct int // QueuePct clamped 0..100
 	RunsPerMin, ErrorsHour         int
@@ -175,12 +179,26 @@ const (
 	stoppedTimeFmt  = "2006-01-02 15:04:05"
 	runsAverageSpan = 5 * time.Minute
 	problemSpan     = 15 * time.Minute
+	peakBusySpan    = 2 * time.Minute
+
+	// overdueDisplayCap matches the repository's overdue count cap: a count
+	// above it means "more than this many".
+	overdueDisplayCap = 10000
+
+	// Worker square classes: busy at last heartbeat, busy only at the recent
+	// peak, idle.
+	slotBusy = "bg-cyan-500"
+	slotPeak = "bg-cyan-200"
+	slotIdle = "bg-slate-200"
 )
 
 // buildExecutorsLiveVM turns already-loaded data into the page view model.
 // It is pure: the current time comes from in.Now.
 func buildExecutorsLiveVM(in executorsLiveInput) executorsLiveVM {
-	vm := executorsLiveVM{RegisteredCount: len(in.Executors), OverdueCount: in.OverdueCount}
+	vm := executorsLiveVM{RegisteredCount: len(in.Executors), OverdueCount: in.OverdueCount, OverdueText: strconv.Itoa(in.OverdueCount)}
+	if in.OverdueCount > overdueDisplayCap {
+		vm.OverdueText = strconv.Itoa(overdueDisplayCap) + "+"
+	}
 	if in.OverdueOldest.Valid {
 		vm.OverdueOldest = formatDuration(in.Now.Sub(in.OverdueOldest.Time))
 	}
@@ -197,17 +215,37 @@ func buildExecutorsLiveVM(in executorsLiveInput) executorsLiveVM {
 	sort.SliceStable(stopped, func(i, j int) bool { return stopped[i].ID > stopped[j].ID })
 	vm.LiveCount = len(live)
 
-	// Stats: cluster and per-executor series, 60 one-minute slots ending at the current minute.
-	curMin := in.Now.Truncate(time.Minute)
+	// Stats: cluster and per-executor series, 60 one-minute slots ending at the
+	// last complete minute. The current minute is left out of the charts because
+	// it stays empty until each node's next flush, but it still counts in the
+	// 5 and 15 minute totals.
+	nowMin := in.Now.Truncate(time.Minute)
+	curMin := nowMin.Add(-time.Minute)
 	cluster := newSeries()
 	perNode := map[int64]*series{}
 	runs5 := map[int64]int{}
 	errs60 := map[int64]int{}
+	peak := map[int64]int{}
 	clusterRuns5 := 0
 	for _, s := range in.Stats {
+		if s.Bucket.Truncate(time.Minute).After(nowMin) {
+			continue // future clock skew
+		}
+		if s.Bucket.After(in.Now.Add(-runsAverageSpan)) {
+			runs5[s.ExecutorID] += s.RunsFinished
+			clusterRuns5 += s.RunsFinished
+		}
+		if s.Bucket.After(in.Now.Add(-problemSpan)) {
+			vm.Errors15 += s.Errors
+			vm.Retries15 += s.Retries
+			vm.Repairs15 += s.Repairs
+		}
+		if s.Bucket.After(in.Now.Add(-peakBusySpan)) && s.BusyWorkers > peak[s.ExecutorID] {
+			peak[s.ExecutorID] = s.BusyWorkers
+		}
 		slot := int(curMin.Sub(s.Bucket.Truncate(time.Minute)) / time.Minute)
 		if slot < 0 || slot >= statSlots {
-			continue // outside the window (old, or future clock skew)
+			continue // the current minute, or older than the window
 		}
 		idx := statSlots - 1 - slot
 		cluster.add(idx, s.RunsFinished, s.Errors)
@@ -218,15 +256,6 @@ func buildExecutorsLiveVM(in executorsLiveInput) executorsLiveVM {
 		}
 		ns.add(idx, s.RunsFinished, s.Errors)
 		errs60[s.ExecutorID] += s.Errors
-		if s.Bucket.After(in.Now.Add(-runsAverageSpan)) {
-			runs5[s.ExecutorID] += s.RunsFinished
-			clusterRuns5 += s.RunsFinished
-		}
-		if s.Bucket.After(in.Now.Add(-problemSpan)) {
-			vm.Errors15 += s.Errors
-			vm.Retries15 += s.Retries
-			vm.Repairs15 += s.Repairs
-		}
 	}
 	vm.RunsPerMin = roundDiv(clusterRuns5, 5)
 	vm.ThroughputSpark = sparklineSVG(cluster.runs, 28, sparkColor)
@@ -247,15 +276,23 @@ func buildExecutorsLiveVM(in executorsLiveInput) executorsLiveVM {
 			Uptime:    formatDuration(in.Now.Sub(e.Started)),
 			LastAlive: agoText(in.Now.Sub(e.LastActive)),
 			Busy:      e.BusyWorkers, WorkerCount: e.WorkerCount,
+			PeakBusy:      max(peak[e.ID], e.BusyWorkers),
 			KnownCapacity: e.WorkerCount > 0,
 			Queue:         e.QueueDepth, QueueCapacity: e.QueueCapacity,
 			RunsPerMin: roundDiv(runs5[e.ID], 5),
 			ErrorsHour: errs60[e.ID],
 		}
 		if e.WorkerCount > 0 {
-			n.Slots = make([]bool, e.WorkerCount)
-			for i := 0; i < e.WorkerCount && i < e.BusyWorkers; i++ {
-				n.Slots[i] = true
+			n.Slots = make([]string, e.WorkerCount)
+			for i := range n.Slots {
+				switch {
+				case i < n.Busy:
+					n.Slots[i] = slotBusy
+				case i < n.PeakBusy:
+					n.Slots[i] = slotPeak
+				default:
+					n.Slots[i] = slotIdle
+				}
 			}
 			n.Hot = e.BusyWorkers*100 >= 90*e.WorkerCount
 		}
@@ -281,6 +318,7 @@ func buildExecutorsLiveVM(in executorsLiveInput) executorsLiveVM {
 			})
 		}
 		vm.BusyTotal += e.BusyWorkers
+		vm.PeakTotal += n.PeakBusy
 		vm.WorkerTotal += e.WorkerCount
 		vm.Nodes = append(vm.Nodes, n)
 	}
@@ -299,6 +337,17 @@ func buildExecutorsLiveVM(in executorsLiveInput) executorsLiveVM {
 		})
 	}
 	return vm
+}
+
+// newestIDs returns up to n of ids, highest (newest) first, without
+// modifying ids.
+func newestIDs(ids []int64, n int) []int64 {
+	sorted := append([]int64(nil), ids...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] > sorted[j] })
+	if len(sorted) > n {
+		sorted = sorted[:n]
+	}
+	return sorted
 }
 
 // series is a 60-slot per-minute pair of run and error counts, oldest first.

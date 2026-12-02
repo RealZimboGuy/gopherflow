@@ -5,7 +5,7 @@
         <div class="text-slate-500 text-sm">Live nodes</div>
         <div class="flex items-baseline gap-2">
             <span class="text-3xl font-bold text-slate-800">{{ .LiveCount }}</span>
-            <span class="text-slate-500">of {{ .RegisteredCount }} registered</span>
+            <span class="text-slate-500">of {{ .RegisteredCount }} seen in last 48h</span>
         </div>
         <div class="text-sm text-slate-500 mt-1"><span class="inline-block w-2 h-2 rounded-full {{ if .LiveCount }}bg-green-400{{ else }}bg-gray-300{{ end }}"></span> {{ if .LiveCount }}heartbeating{{ else }}no live nodes{{ end }}</div>
     </div>
@@ -16,12 +16,13 @@
             <span class="text-slate-500">of {{ .WorkerTotal }} · {{ .BusyPct }}%</span>
         </div>
         <div class="w-full h-2 bg-slate-200 rounded mt-2"><div class="h-2 bg-cyan-500 rounded" style="width:{{ clampPct .BusyPct }}%"></div></div>
+        <div class="text-sm text-slate-500 mt-1">peak {{ .PeakTotal }} in last 2 min</div>
     </div>
     <div class="bg-white rounded-lg shadow-md p-4 border border-cyan-200">
         <div class="text-slate-500 text-sm">Throughput</div>
         <div class="flex items-baseline gap-2">
             <span class="text-3xl font-bold text-slate-800">{{ .RunsPerMin }}</span>
-            <span class="text-slate-500">workflow runs / min</span>
+            <span class="text-slate-500">workflow runs / min · 5 min avg</span>
         </div>
         <div class="mt-1">{{ .ThroughputSpark }}</div>
     </div>
@@ -32,7 +33,7 @@
             <span><span class="text-3xl font-bold text-amber-500">{{ .Retries15 }}</span> <span class="text-slate-500">retries</span></span>
             <span><span class="text-3xl font-bold text-slate-800">{{ .Repairs15 }}</span> <span class="text-slate-500">repairs</span></span>
         </div>
-        <div class="text-sm text-slate-500 mt-1">{{ .OverdueCount }} workflows overdue{{ if .OverdueOldest }} · oldest {{ .OverdueOldest }}{{ end }}</div>
+        <div class="text-sm text-slate-500 mt-1">{{ .OverdueText }} workflows overdue{{ if .OverdueOldest }} · oldest {{ .OverdueOldest }}{{ end }}</div>
     </div>
 </div>
 
@@ -65,18 +66,18 @@
             <div class="flex items-baseline justify-between">
                 <span class="text-slate-500 text-sm">Workers</span>
                 {{ if .KnownCapacity }}
-                <span class="text-slate-800"><b>{{ .Busy }}</b> / {{ .WorkerCount }} busy{{ if .Hot }} <span class="text-amber-600 font-semibold">· near capacity</span>{{ end }}</span>
+                <span class="text-slate-800"><b>{{ .Busy }}</b> / {{ .WorkerCount }} busy <span class="text-sm text-slate-500">at last heartbeat · peak {{ .PeakBusy }} in last 2 min</span>{{ if .Hot }} <span class="text-amber-600 font-semibold">· near capacity</span>{{ end }}</span>
                 {{ else }}
                 <span class="text-slate-800"><b>{{ .Busy }}</b> busy</span>
                 {{ end }}
             </div>
             {{ if .KnownCapacity }}
-            <div class="flex gap-1 mt-1 flex-wrap">{{ range .Slots }}<span class="inline-block w-4 h-4 rounded-sm {{ if . }}bg-cyan-500{{ else }}bg-slate-200{{ end }}"></span>{{ end }}</div>
+            <div class="flex gap-1 mt-1 flex-wrap">{{ range .Slots }}<span class="inline-block w-4 h-4 rounded-sm {{ . }}"></span>{{ end }}</div>
             {{ else }}
             <div class="text-slate-400 mt-1">–</div>
             {{ end }}
             <div class="flex items-baseline justify-between mt-3">
-                <span class="text-slate-500 text-sm">Queued on node</span>
+                <span class="text-slate-500 text-sm">Queued on node · at last heartbeat</span>
                 {{ if .KnownCapacity }}
                 <span class="text-slate-800"><b>{{ .Queue }}</b> / {{ .QueueCapacity }}</span>
                 {{ else }}
@@ -91,7 +92,7 @@
 
             <div class="flex items-baseline justify-between mt-4">
                 <span class="text-slate-500 text-sm">Runs per minute · 60 min</span>
-                <span class="text-slate-800"><b>{{ .RunsPerMin }}</b>/min · <span class="{{ if .ErrorsHour }}text-red-500{{ else }}text-slate-500{{ end }}">{{ .ErrorsHour }} errors</span></span>
+                <span class="text-slate-800"><b>{{ .RunsPerMin }}</b>/min · <span class="{{ if .ErrorsHour }}text-red-500{{ else }}text-slate-500{{ end }}">{{ .ErrorsHour }} errors in 60 min</span></span>
             </div>
             {{ .Spark }}
 
@@ -104,12 +105,12 @@
                     <td class="px-2 py-1"><a href="/details/{{ .ID }}" class="text-cyan-700 underline">#{{ .ID }}</a></td>
                     <td class="px-2 py-1">{{ .WorkflowType }}</td>
                     <td class="px-2 py-1 text-slate-500">{{ .State }}</td>
-                    <td class="px-2 py-1 text-right">{{ .InStep }}</td>
+                    <td class="px-2 py-1 text-right" title="time in current step">{{ .InStep }}</td>
                 </tr>
                 {{ end }}
                 </tbody>
             </table>
-            {{ if .MoreRunning }}<div class="text-sm text-cyan-700 underline mt-1">+ {{ .MoreRunning }} more</div>{{ end }}
+            {{ if .MoreRunning }}<div class="text-sm text-slate-500 mt-1">+ {{ .MoreRunning }} more</div>{{ end }}
             {{ else }}
             <div class="text-sm text-slate-400">nothing running</div>
             {{ end }}

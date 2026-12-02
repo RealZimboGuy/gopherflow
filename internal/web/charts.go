@@ -76,8 +76,9 @@ func sparklineSVG(values []int, height int, color string) template.HTML {
 	return template.HTML(b.String())
 }
 
-// barChartSVG renders one bar per value (viewBox width 600) with errs[i]
-// (errs may be nil or shorter than values) stacked on top in red.
+// barChartSVG renders one bar per value (viewBox width 600). errs[i] is the
+// part of values[i] that errored (errs may be nil or shorter than values): it
+// is drawn in red at the top of the bar, clamped to the bar, never added to it.
 func barChartSVG(values []int, errs []int, height int) template.HTML {
 	const w = 600
 	var b strings.Builder
@@ -91,26 +92,35 @@ func barChartSVG(values []int, errs []int, height int) template.HTML {
 			return 0
 		}
 		max := 1
-		for i, v := range values {
-			if t := nonNegative(v) + errAt(i); t > max {
-				max = t
+		for _, v := range values {
+			if v > max {
+				max = v
 			}
 		}
+		scale := float64(height-4) / float64(max)
 		bw := float64(w) / float64(len(values))
 		for i, v := range values {
 			v = nonNegative(v)
-			e := errAt(i)
-			bh := float64(v) / float64(max) * float64(height-4)
-			eh := float64(e) / float64(max) * float64(height-4)
+			if v == 0 {
+				continue
+			}
+			e := min(errAt(i), v)
+			okH := float64(v-e) * scale
+			errH := float64(e) * scale
+			if e > 0 && errH < 1 {
+				errH = 1 // keep a single error visible on a tall bar
+			}
 			x := float64(i)*bw + 1
-			if v > 0 {
-				fmt.Fprintf(&b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s"><title>%d runs</title></rect>`,
-					x, float64(height)-bh, bw-2, bh, chartDefaultColor, v)
+			fmt.Fprintf(&b, `<g><title>%d runs, %d errors</title>`, v, e)
+			if v > e {
+				fmt.Fprintf(&b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s"/>`,
+					x, float64(height)-okH, bw-2, okH, chartDefaultColor)
 			}
 			if e > 0 {
-				fmt.Fprintf(&b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s"><title>%d errors</title></rect>`,
-					x, float64(height)-bh-eh-1, bw-2, eh+1, chartErrorColor, e)
+				fmt.Fprintf(&b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s"/>`,
+					x, float64(height)-okH-errH, bw-2, errH, chartErrorColor)
 			}
+			b.WriteString(`</g>`)
 		}
 	}
 	b.WriteString("</svg>")
