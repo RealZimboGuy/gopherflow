@@ -27,7 +27,7 @@ go get github.com/RealZimboGuy/gopherflow@v1.9.1
 
 - **One static binary, one database.** `gopherflow.Setup(registry)` in your `main()` gives you the engine, the API and the console. Schema migrations run themselves on start. Pure Go, no cgo — the container runs under the default seccomp profile and cross-compiles without a C toolchain.
 - **No determinism rules to learn.** States are ordinary Go methods that return the next state. Keep them idempotent and the engine handles persistence, retry and backoff — there is no replay model and no workflow-versioning trap.
-- **Operable on day one.** Dashboard, search, per-workflow action history, live executor list, and a flow diagram generated from the definition with the executed path overlaid.
+- **Operable on day one.** Dashboard, search by type, state and status, per-workflow action history, a live view of every node (busy workers, queue, runs per minute, errors), and a flow diagram generated from the definition with the executed path overlaid.
 - **Scale by starting another copy.** Executors register in the database, heartbeat, and repair each other's stuck workflows. Adding capacity means running your binary again.
 
 ## How it compares
@@ -50,7 +50,7 @@ Choose **Temporal** if you need signals and queries, workers in several language
 - each function is idempotent and can be retried
 - Persistent storage (Postgres, SQLite, Mysql supported) with action history
 - Concurrent execution with executor registration, heartbeats, and stuck-workflow repair
-- Web console (dashboard, search, definitions with diagrams, executors, details)
+- Web console (dashboard, search, definitions with diagrams, live executor load and throughput graphs, details)
 - Mermaid-like flow visualization generated from workflow definitions
 - Container-friendly, single-binary deployment
 - Parent / Child Workflows
@@ -119,17 +119,55 @@ in the named volume `gopherflow-postgres`.
 <img src="screenshots/definition.png" alt="A workflow definition rendered as a flow diagram" width="32%">
 </p>
 
-The Executors page shows one live card per running node, refreshed every 15
-seconds: busy workers out of capacity, queue depth, the workflows it is running
-right now (each links to its details), and a short graph of finished runs and
-errors covering the last 60 minutes. Nodes that have stopped are collapsed
-into an expandable section underneath, with their runs within the retention period. Each node writes one row to the `executor_stats` table per flush
-interval, and rows older than the retention period are deleted automatically.
+### Executors
+
+<p align="center">
+<img src="screenshots/executors.png" alt="Executors page: live nodes, busy workers, throughput and problems, a runs-per-minute chart and a card per node" width="90%">
+</p>
+
+The Executors page shows what the cluster is doing right now, refreshed every
+15 seconds:
+
+- **Summary tiles** — live nodes, workers busy out of total capacity,
+  throughput (a 5-minute average), and errors, retries, repairs and overdue
+  workflows over the last 15 minutes.
+- **Workflow runs per minute** — finished runs and errors across all nodes for
+  the last 60 minutes, ending at the last complete minute.
+- **A card per live node** — its group and version, uptime and last heartbeat,
+  busy workers and queue depth as of the last heartbeat (plus the peak over the
+  last 2 minutes, since short runs finish between heartbeats), its own
+  60-minute graph, and the workflows it is running right now, each linking to
+  its details.
+- **Stopped executors** — nodes seen in the last 48 hours that are no longer
+  heartbeating, collapsed into an expandable section with how long each ran
+  and how many runs it recorded within the retention period.
+
+A node counts as live while its heartbeat is less than 2 minutes old. Each node
+registers under its hostname; where every host reports `localhost` (Cloud Run,
+some containers) it uses the revision name, or `node`, plus a short random
+suffix, and `EXECUTOR_NAME` overrides both.
+
+The graphs are fed by the `executor_stats` table: each node writes one small
+row per flush interval, and rows older than the retention period are deleted
+automatically. The page never reads the action history, so it stays cheap on a
+large database. Graphs start empty after an upgrade and fill in as nodes
+report.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `GFLOW_ENGINE_STATS_FLUSH_INTERVAL` | `60s` | How often each node writes an `executor_stats` row (a Go duration, `1s` to `60s`) |
 | `GFLOW_ENGINE_STATS_RETENTION_DAYS` | `7` | How many days of `executor_stats` rows to keep |
+| `EXECUTOR_NAME` | hostname | The name this node registers under |
+
+Upgrading from a release without this page adds a schema migration. Upgrade
+every node together: a node still on the old version will refuse to start once
+the migration has run.
+
+### Search
+
+Search filters by ID, external ID or business key, status, workflow type,
+state and executor group. The State filter lists the states of the selected
+workflow type, so it is enabled once a type is chosen.
 
 ## REST API
 
@@ -146,7 +184,8 @@ GopherFlow provides a REST API for programmatic interaction with workflows. A Po
 4. **Get Workflow by External ID** - `GET /api/workflowByExternalId/{externalId}`
 5. **Search Workflows** - `POST /api/workflows/search`
 6. **Create and Wait** - `POST /api/createAndWait` - Create a workflow and wait for it to reach specific states
-7. **Update State and Wait** - `POST /api/workflows/{externalId}/stateAndWait` - Update a workflow's state and wait for it to reach specific states
+7. **Update State and Wait** - `POST /api/workflows/{id}/stateAndWait` - Update a workflow's state and wait for it to reach specific states (`{id}` may be the numeric ID or the external ID)
+8. **Get Executors** - `GET /api/executors` - The 20 most recently active nodes with their group, worker count, queue capacity, version and the busy workers and queue depth from their last heartbeat
 
 To use the Postman collection:
 1. Import the collection into Postman
