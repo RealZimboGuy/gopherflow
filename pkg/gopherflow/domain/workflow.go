@@ -23,4 +23,5 @@ type Workflow struct {
 	State            string
 	StateVars        sql.NullString
 	ParentWorkflowID sql.NullInt64
+	Archived         sql.NullTime
 }
