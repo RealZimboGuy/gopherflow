@@ -2,6 +2,7 @@ package maintenance
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 )
 
@@ -20,6 +21,14 @@ const (
 	VarRunIntervalMinutes      = "runIntervalMinutes"
 	VarBatchSize               = "batchSize"
 	VarMaxActionsPerWorkflow   = "maxActionsPerWorkflow"
+)
+
+// Upper bounds that keep time arithmetic from overflowing.
+const (
+	MaxDays               = 36500   // about 100 years
+	MaxRunIntervalMinutes = 525600  // one year
+	MaxActionsCap         = 1000000 // per-workflow action cap
+	maxBatchSize          = 500     // the repository clamps to this anyway
 )
 
 const (
@@ -63,7 +72,7 @@ type Config struct {
 func ParseConfig(vars map[string]string) Config {
 	var c Config
 	// steps: missing = default, 0/empty = off, invalid = off + problem
-	step := func(name string, def int) int {
+	step := func(name string, def, max int) int {
 		v, ok := vars[name]
 		if !ok {
 			return def
@@ -72,20 +81,20 @@ func ParseConfig(vars map[string]string) Config {
 			return 0
 		}
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 {
+		if err != nil || n < 0 || n > max {
 			c.Problems = append(c.Problems, fmt.Sprintf("%s: invalid value %q", name, v))
 			return 0
 		}
 		return n
 	}
 	// sizes: missing, 0, empty or invalid = default (invalid also a problem)
-	size := func(name string, def int) int {
+	size := func(name string, def, max int) int {
 		v, ok := vars[name]
 		if !ok || v == "" {
 			return def
 		}
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 {
+		if err != nil || n < 0 || n > max {
 			c.Problems = append(c.Problems, fmt.Sprintf("%s: invalid value %q", name, v))
 			return def
 		}
@@ -94,10 +103,13 @@ func ParseConfig(vars map[string]string) Config {
 		}
 		return n
 	}
-	c.ArchiveAfterDays = step(VarArchiveAfterDays, defaultArchiveAfterDays)
-	c.DeleteArchivedAfterDays = step(VarDeleteArchivedAfterDays, defaultDeleteArchivedAfterDays)
-	c.RunIntervalMinutes = size(VarRunIntervalMinutes, defaultRunIntervalMinutes)
-	c.BatchSize = size(VarBatchSize, defaultBatchSize)
-	c.MaxActionsPerWorkflow = step(VarMaxActionsPerWorkflow, defaultMaxActionsPerWorkflow)
+	c.ArchiveAfterDays = step(VarArchiveAfterDays, defaultArchiveAfterDays, MaxDays)
+	c.DeleteArchivedAfterDays = step(VarDeleteArchivedAfterDays, defaultDeleteArchivedAfterDays, MaxDays)
+	c.RunIntervalMinutes = size(VarRunIntervalMinutes, defaultRunIntervalMinutes, MaxRunIntervalMinutes)
+	c.BatchSize = size(VarBatchSize, defaultBatchSize, math.MaxInt)
+	if c.BatchSize > maxBatchSize {
+		c.BatchSize = maxBatchSize
+	}
+	c.MaxActionsPerWorkflow = step(VarMaxActionsPerWorkflow, defaultMaxActionsPerWorkflow, MaxActionsCap)
 	return c
 }

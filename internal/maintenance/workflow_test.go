@@ -326,3 +326,66 @@ func TestEnsureInstanceDisabled(t *testing.T) {
 		t.Errorf("disabled setting inserted %d", len(wfs.saved))
 	}
 }
+
+func TestMaintainHugeDaysNeverCallsRepo(t *testing.T) {
+	repo := &fakeArchive{}
+	vars := DefaultStateVars()
+	vars[VarArchiveAfterDays] = "9223372036854775807"
+	ns, err := newWF(repo, &fakeClock{now: t0}, vars).Maintain(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range repo.calls {
+		if c == "archive" {
+			t.Errorf("ArchiveBatch called: %v", repo.calls)
+		}
+	}
+	if !strings.Contains(ns.ActionLog, "Problems:") {
+		t.Errorf("ActionLog = %q", ns.ActionLog)
+	}
+}
+
+func TestMaintainNextExecutionAlwaysInFuture(t *testing.T) {
+	vars := DefaultStateVars()
+	vars[VarRunIntervalMinutes] = "9223372036854775807"
+	ns, _ := newWF(&fakeArchive{}, &fakeClock{now: t0}, vars).Maintain(context.Background())
+	if !ns.NextExecution.Equal(t0.Add(60 * time.Minute)) {
+		t.Errorf("NextExecution = %v", ns.NextExecution)
+	}
+}
+
+func TestMaintainBudgetExpiredBeforeTrimReschedulesSoon(t *testing.T) {
+	clock := &fakeClock{now: t0}
+	repo := &fakeArchive{clock: clock, step: 61 * time.Second}
+	vars := DefaultStateVars()
+	vars[VarDeleteArchivedAfterDays] = "0"
+	ns, _ := newWF(repo, clock, vars).Maintain(context.Background())
+	for _, c := range repo.calls {
+		if c == "trim" {
+			t.Errorf("trim should be skipped: %v", repo.calls)
+		}
+	}
+	if !ns.NextExecution.Equal(clock.Now().Add(time.Minute)) {
+		t.Errorf("NextExecution = %v", ns.NextExecution)
+	}
+}
+
+type lookupErrArchive struct{ fakeArchive }
+
+func (f *lookupErrArchive) LowestLiveID(t, e string) (int64, bool, error) {
+	return 0, false, errors.New("lookup failed")
+}
+
+func TestMaintainReportsLowestLiveIDError(t *testing.T) {
+	repo := &lookupErrArchive{}
+	w := NewFactory(repo, &fakeClock{now: t0}, "default")().(*Workflow)
+	w.Setup(&domain.Workflow{ID: 5, ExternalID: ExternalID("default")})
+	w.StateVariables = DefaultStateVars()
+	ns, err := w.Maintain(context.Background())
+	if err != nil || ns.Name != StateMaintain || !strings.Contains(ns.ActionLog, "Error: lookup failed") {
+		t.Errorf("%v %+v", err, ns)
+	}
+	if len(repo.calls) == 0 {
+		t.Error("run should continue after a lookup error")
+	}
+}

@@ -78,7 +78,11 @@ func (w *Workflow) Init(ctx context.Context) (*models.NextState, error) {
 // by the engine's retry handling.
 func (w *Workflow) Maintain(ctx context.Context) (*models.NextState, error) {
 	ownID := w.WorkflowState.ID
-	if id, found, err := w.repo.LowestLiveID(WorkflowType, w.WorkflowState.ExternalID); err == nil && found && id < ownID {
+	var lookupErr error
+	id, found, err := w.repo.LowestLiveID(WorkflowType, w.WorkflowState.ExternalID)
+	if err != nil {
+		lookupErr = err
+	} else if found && id < ownID {
 		return &models.NextState{Name: StateFinish, ActionLog: fmt.Sprintf(duplicateFmt, id)}, nil
 	}
 
@@ -113,12 +117,15 @@ func (w *Workflow) Maintain(ctx context.Context) (*models.NextState, error) {
 	}
 
 	if cfg.DeleteArchivedAfterDays > 0 {
-		cutoff := start.AddDate(0, 0, -cfg.DeleteArchivedAfterDays)
+		cutoff := start.Add(-time.Duration(cfg.DeleteArchivedAfterDays) * 24 * time.Hour)
 		loop(func() (int, error) { return w.repo.DeleteArchivedBatch(w.executorGroup, cutoff, cfg.BatchSize) }, &deleted)
 	}
 	if cfg.ArchiveAfterDays > 0 && runErr == nil && !remaining {
-		cutoff := start.AddDate(0, 0, -cfg.ArchiveAfterDays)
+		cutoff := start.Add(-time.Duration(cfg.ArchiveAfterDays) * 24 * time.Hour)
 		loop(func() (int, error) { return w.repo.ArchiveBatch(w.executorGroup, cutoff, cfg.BatchSize) }, &archived)
+	}
+	if cfg.MaxActionsPerWorkflow > 0 && runErr == nil && !remaining && ctx.Err() == nil && outOfBudget() {
+		remaining = true // trim skipped for time; come back soon
 	}
 	if cfg.MaxActionsPerWorkflow > 0 && runErr == nil && !remaining && !stop() {
 		n, err := w.repo.TrimActions(w.executorGroup, cfg.MaxActionsPerWorkflow, trimWorkflows)
@@ -140,6 +147,9 @@ func (w *Workflow) Maintain(ctx context.Context) (*models.NextState, error) {
 	}
 	if len(cfg.Problems) > 0 {
 		parts = append(parts, "Problems: "+strings.Join(cfg.Problems, "; "))
+	}
+	if lookupErr != nil {
+		parts = append(parts, "Error: "+lookupErr.Error())
 	}
 	if runErr != nil {
 		parts = append(parts, "Error: "+runErr.Error())
