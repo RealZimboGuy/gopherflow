@@ -233,6 +233,7 @@ type WorkflowDefinitionModel struct {
 	FlowChart string
 	Created   string
 	Updated   string
+	CanCreate bool
 }
 
 func (wc *WebController) definitionsHandler(w http.ResponseWriter, r *http.Request) {
@@ -250,6 +251,7 @@ func (wc *WebController) definitionsHandler(w http.ResponseWriter, r *http.Reque
 			FlowChart: d.FlowChart,
 			Created:   d.Created.Local().Format("2006-01-02 15:04:05"),
 			Updated:   d.Updated.Local().Format("2006-01-02 15:04:05"),
+			CanCreate: !wc.manager.IsBuiltInWorkflow(d.Name),
 		})
 	}
 
@@ -618,6 +620,7 @@ func (wc *WebController) definitionByNameHandler(w http.ResponseWriter, r *http.
 		FlowChart   string
 		Created     string
 		Updated     string
+		CanCreate   bool
 	}
 	dvm := defVM{
 		Name:        def.Name,
@@ -625,6 +628,7 @@ func (wc *WebController) definitionByNameHandler(w http.ResponseWriter, r *http.
 		FlowChart:   def.FlowChart,
 		Created:     def.Created.Local().Format("2006-01-02 15:04:05"),
 		Updated:     def.Updated.Local().Format("2006-01-02 15:04:05"),
+		CanCreate:   !wc.manager.IsBuiltInWorkflow(def.Name),
 	}
 
 	// Build Overview rows: list all states from workflow and merge DB counts
@@ -945,6 +949,10 @@ func (wc *WebController) createWorkflowPageHandler(w http.ResponseWriter, r *htt
 	name := r.PathValue("name")
 	if name == "" {
 		http.Error(w, "name is required", http.StatusBadRequest)
+		return
+	}
+	if wc.manager.IsBuiltInWorkflow(name) {
+		writeForbiddenPage(w, controllers.BuiltInCreateMessage)
 		return
 	}
 	data := struct {

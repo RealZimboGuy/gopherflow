@@ -1,6 +1,7 @@
 package web
 
 import (
+	"html"
 	"io/fs"
 	"net/http"
 
@@ -60,9 +61,14 @@ func (c *WebController) Routes(mux *http.ServeMux) {
 // RequireAdmin is RequireAuth plus a 403 page for any user whose role is not ADMIN. It never redirects to login.
 func (wc *WebController) RequireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return wc.RequireAdminOr(next, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte("<!DOCTYPE html><html><body style=\"font-family:sans-serif;padding:2rem\"><h1>403 Forbidden</h1><p>" +
-			controllers.ForbiddenMessage + ". Ask an administrator for access.</p><p><a href=\"/\">Back to the dashboard</a></p></body></html>"))
+		writeForbiddenPage(w, controllers.ForbiddenMessage+". Ask an administrator for access.")
 	})
+}
+
+// writeForbiddenPage renders the minimal 403 page with the given message.
+func writeForbiddenPage(w http.ResponseWriter, message string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = w.Write([]byte("<!DOCTYPE html><html><body style=\"font-family:sans-serif;padding:2rem\"><h1>403 Forbidden</h1><p>" +
+		html.EscapeString(message) + "</p><p><a href=\"/\">Back to the dashboard</a></p></body></html>"))
 }

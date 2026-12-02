@@ -35,6 +35,9 @@ func TestSetupRegistersMaintenance(t *testing.T) {
 	if app.Manager.ArchiveRepo == nil || app.Repos.Archive == nil {
 		t.Error("archive repository not wired")
 	}
+	if !app.Manager.IsBuiltInWorkflow(maintenance.WorkflowType) {
+		t.Error("built-in maintenance not marked as framework-owned")
+	}
 }
 
 func TestSetupKeepsCallerOverride(t *testing.T) {
@@ -47,6 +50,9 @@ func TestSetupKeepsCallerOverride(t *testing.T) {
 	(*app.Manager.WorkflowRegistry)[maintenance.WorkflowType]()
 	if !called {
 		t.Error("the caller's own registration was replaced")
+	}
+	if app.Manager.IsBuiltInWorkflow(maintenance.WorkflowType) {
+		t.Error("caller-registered type must not be marked built-in")
 	}
 }
 

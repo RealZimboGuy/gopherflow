@@ -32,6 +32,21 @@ type WorkflowManager struct {
 	executorID         int64
 	wakeup             chan struct{}
 	clock              core.Clock
+	builtIn            map[string]bool
+}
+
+// MarkBuiltIn records that the framework itself registered the workflow type name, so operators
+// cannot create instances of it by hand.
+func (wm *WorkflowManager) MarkBuiltIn(name string) {
+	if wm.builtIn == nil {
+		wm.builtIn = map[string]bool{}
+	}
+	wm.builtIn[name] = true
+}
+
+// IsBuiltInWorkflow reports whether name is a framework-owned workflow type (not one the application registered).
+func (wm *WorkflowManager) IsBuiltInWorkflow(name string) bool {
+	return wm.builtIn[name]
 }
 
 // ListWorkflowDefinitions exposes repository list for web/API layers.

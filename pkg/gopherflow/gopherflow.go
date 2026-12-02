@@ -122,6 +122,9 @@ func SetupWithClock(registry map[string]func() core.Workflow, clock core.Clock) 
 	)
 
 	app.Manager.ArchiveRepo = app.Repos.Archive
+	if app.builtInMaintenance {
+		app.Manager.MarkBuiltIn(maintenance.WorkflowType)
+	}
 
 	controllers.NewWorkflowsController(app.Repos.Workflows, app.Repos.Actions, app.Manager, app.Repos.Users).RegisterRoutes()
 	actionsCtrl := controllers.NewActionsController(app.Repos.Workflows, app.Repos.Actions, app.Repos.Users)

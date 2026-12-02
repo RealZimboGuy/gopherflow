@@ -181,7 +181,8 @@ page.
 
 The `workflow` and `workflow_actions` tables grow without bound, so GopherFlow
 runs a built-in workflow, `gopherflowMaintenance`, that keeps them small. You
-do not register it. On start, each node's executor group gets one instance
+do not register it, and it cannot be created manually (the console and the API
+refuse it). On start, each node's executor group gets one instance
 (external ID `gopherflowMaintenance:<group>`, shown with the other workflows in
 the console) unless a live one already exists. Each run, in this order:
 

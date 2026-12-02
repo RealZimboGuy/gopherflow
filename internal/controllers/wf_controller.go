@@ -114,7 +114,7 @@ func (c *WorkflowsController) handleCreateWorkflow(w http.ResponseWriter, r *htt
 		return
 	}
 
-	err := validateCreateWorkflow(r.Context(), req)
+	err := c.validateCreateWorkflow(r.Context(), req)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -133,6 +133,19 @@ func (c *WorkflowsController) handleCreateWorkflow(w http.ResponseWriter, r *htt
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(models.CreateWorkflowResponse{ID: id})
+}
+
+// BuiltInCreateMessage is returned when someone tries to create an instance of a framework-owned workflow by hand.
+const BuiltInCreateMessage = "gopherflowMaintenance is managed by GopherFlow and cannot be created manually"
+
+func (c *WorkflowsController) validateCreateWorkflow(ctx context.Context, req models.CreateWorkflowRequest) error {
+	if err := validateCreateWorkflow(ctx, req); err != nil {
+		return err
+	}
+	if c.WorkflowManager.IsBuiltInWorkflow(req.WorkflowType) {
+		return errors.New(BuiltInCreateMessage)
+	}
+	return nil
 }
 
 func validateCreateWorkflow(ctx context.Context, req models.CreateWorkflowRequest) error {
@@ -230,7 +243,7 @@ func (c *WorkflowsController) handleCreateAndWaitWorkflow(w http.ResponseWriter,
 		http.Error(w, "invalid JSON payload", http.StatusBadRequest)
 		return
 	}
-	err := validateCreateWorkflow(r.Context(), req.CreateWorkflowRequest)
+	err := c.validateCreateWorkflow(r.Context(), req.CreateWorkflowRequest)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
