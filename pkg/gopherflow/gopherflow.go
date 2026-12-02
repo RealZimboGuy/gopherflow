@@ -37,11 +37,12 @@ type App struct {
 	Manager          *engine.WorkflowManager
 	WorkflowRegistry map[string]func() core.Workflow
 	Repos            struct {
-		Workflows   *repository.WorkflowRepository
-		Actions     *repository.WorkflowActionRepository
-		Executors   *repository.ExecutorRepository
-		Definitions *repository.WorkflowDefinitionRepository
-		Users       *repository.UserRepository
+		Workflows     *repository.WorkflowRepository
+		Actions       *repository.WorkflowActionRepository
+		Executors     *repository.ExecutorRepository
+		ExecutorStats *repository.ExecutorStatsRepository
+		Definitions   *repository.WorkflowDefinitionRepository
+		Users         *repository.UserRepository
 	}
 }
 type logHandler struct {
@@ -87,6 +88,7 @@ func SetupWithClock(registry map[string]func() core.Workflow, clock core.Clock) 
 	app.Repos.Workflows = repository.NewWorkflowRepository(db, clock)
 	app.Repos.Actions = repository.NewWorkflowActionRepository(db, clock)
 	app.Repos.Executors = repository.NewExecutorRepository(db, clock)
+	app.Repos.ExecutorStats = repository.NewExecutorStatsRepository(db, clock)
 	app.Repos.Definitions = repository.NewWorkflowDefinitionRepository(db, clock)
 	app.Repos.Users = repository.NewUserRepository(db, clock)
 
@@ -95,6 +97,7 @@ func SetupWithClock(registry map[string]func() core.Workflow, clock core.Clock) 
 		app.Repos.Workflows,
 		app.Repos.Actions,
 		app.Repos.Executors,
+		app.Repos.ExecutorStats,
 		app.Repos.Definitions,
 		&registry,
 		clock,

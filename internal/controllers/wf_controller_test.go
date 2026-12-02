@@ -170,6 +170,7 @@ func TestWorkflowsController_ListWorkflowDefinitions(t *testing.T) {
 		&MockWorkflowRepo{},
 		&MockWorkflowActionRepo{},
 		&MockExecutorRepo{},
+		nil,
 		defRepo,
 		nil, nil,
 	)

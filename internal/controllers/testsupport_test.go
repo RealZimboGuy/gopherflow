@@ -74,7 +74,7 @@ func newRealController(t *testing.T) *realController {
 	registry := map[string]func() core.Workflow{
 		"DemoWorkflow": func() core.Workflow { return &testWorkflow{} },
 	}
-	manager := engine.NewWorkflowManager(wfRepo, actionRepo, execRepo, defRepo, &registry, clock)
+	manager := engine.NewWorkflowManager(wfRepo, actionRepo, execRepo, repository.NewExecutorStatsRepository(db, clock), defRepo, &registry, clock)
 
 	return &realController{
 		Ctrl:     NewWorkflowsController(wfRepo, actionRepo, manager, userRepo),

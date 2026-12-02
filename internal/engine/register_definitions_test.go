@@ -46,7 +46,7 @@ func TestRegisterWorkflowDefinitionsFirstStartIsQuiet(t *testing.T) {
 			return nil
 		},
 	}
-	wm := NewWorkflowManager(nil, nil, nil, defRepo, registryWithMockWorkflow(), core.NewRealClock())
+	wm := NewWorkflowManager(nil, nil, nil, nil, defRepo, registryWithMockWorkflow(), core.NewRealClock())
 
 	registerWorkflowDefinitions(context.Background(), wm)
 
@@ -67,7 +67,7 @@ func TestRegisterWorkflowDefinitionsWarnsOnRealLookupFailure(t *testing.T) {
 			return nil, errors.New("connection reset by peer")
 		},
 	}
-	wm := NewWorkflowManager(nil, nil, nil, defRepo, registryWithMockWorkflow(), core.NewRealClock())
+	wm := NewWorkflowManager(nil, nil, nil, nil, defRepo, registryWithMockWorkflow(), core.NewRealClock())
 
 	registerWorkflowDefinitions(context.Background(), wm)
 

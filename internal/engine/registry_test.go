@@ -10,7 +10,7 @@ func TestCreateWorkflowInstanceReturnsAFreshInstance(t *testing.T) {
 	registry := map[string]func() core.Workflow{
 		"Known": func() core.Workflow { return &MockWorkflow{} },
 	}
-	wm := NewWorkflowManager(nil, nil, nil, nil, &registry, nil)
+	wm := NewWorkflowManager(nil, nil, nil, nil, nil, &registry, nil)
 
 	first, err := CreateWorkflowInstance(wm, "Known")
 	if err != nil {
@@ -33,7 +33,7 @@ func TestCreateWorkflowInstanceReturnsAFreshInstance(t *testing.T) {
 
 func TestCreateWorkflowInstanceUnknownType(t *testing.T) {
 	registry := map[string]func() core.Workflow{}
-	wm := NewWorkflowManager(nil, nil, nil, nil, &registry, nil)
+	wm := NewWorkflowManager(nil, nil, nil, nil, nil, &registry, nil)
 
 	got, err := CreateWorkflowInstance(wm, "NoSuchWorkflow")
 	if err == nil {

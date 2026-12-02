@@ -322,6 +322,9 @@ func TestRunWorkflowCountsErrorAndRetry(t *testing.T) {
 	wf := &MockWorkflow{WorkflowData: domain.Workflow{ID: 1, State: "Step1"}, ShouldError: true}
 	RunWorkflow(context.Background(), wf, &MockWorkflowRepo{}, &MockWorkflowActionRepo{}, 1, "w", stats)
 
+	if stats.Busy() != 0 {
+		t.Errorf("Busy() = %d, want 0", stats.Busy())
+	}
 	s := stats.Snapshot()
 	if s.Errors != 1 || s.Retries != 1 || s.RunsFinished != 1 {
 		t.Errorf("Snapshot() = %+v, want Errors 1, Retries 1, RunsFinished 1", s)

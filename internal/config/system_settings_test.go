@@ -26,6 +26,8 @@ func TestGetSystemSettingStringDefaults(t *testing.T) {
 		{ENGINE_SERVER_WEB_PORT, "8080"},
 		{WEB_SESSION_EXPIRY_HOURS, "1"},
 		{DATABASE_SQLLITE_FILE_NAME, "./gflow.db"},
+		{ENGINE_STATS_RETENTION_DAYS, "7"},
+		{ENGINE_STATS_FLUSH_INTERVAL, "60s"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.key, func(t *testing.T) {

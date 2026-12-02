@@ -16,6 +16,8 @@ const ENGINE_BATCH_SIZE = "GFLOW_ENGINE_BATCH_SIZE"         //number of workflow
 const ENGINE_EXECUTOR_GROUP = "GFLOW_ENGINE_EXECUTOR_GROUP" //the group id of the exexutor that it will process jobs from
 const ENGINE_EXECUTOR_SIZE = "GFLOW_ENGINE_EXECUTOR_SIZE"   //number of workers to run ie the parallel nature of the jobs
 const WEB_SESSION_EXPIRY_HOURS = "GFLOW_WEB_SESSION_EXPIRY_HOURS"
+const ENGINE_STATS_RETENTION_DAYS = "GFLOW_ENGINE_STATS_RETENTION_DAYS" //days of executor_stats rows to keep
+const ENGINE_STATS_FLUSH_INTERVAL = "GFLOW_ENGINE_STATS_FLUSH_INTERVAL" //how often each executor writes an executor_stats row
 
 const DATABASE_TYPE_POSTGRES = "POSTGRES"
 const DATABASE_TYPE_MYSQL = "MYSQL"
@@ -63,6 +65,12 @@ func GetSystemSettingString(settingKey string) string {
 	}
 	if settingKey == WEB_SESSION_EXPIRY_HOURS {
 		return "1"
+	}
+	if settingKey == ENGINE_STATS_RETENTION_DAYS {
+		return "7"
+	}
+	if settingKey == ENGINE_STATS_FLUSH_INTERVAL {
+		return "60s"
 	}
 	if settingKey == DATABASE_SQLLITE_FILE_NAME {
 		return "./gflow.db"

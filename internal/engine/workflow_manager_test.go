@@ -82,7 +82,7 @@ func TestWorkflowManager_ListWorkflowDefinitions(t *testing.T) {
 		},
 	}
 
-	wm := NewWorkflowManager(nil, nil, nil, defRepo, nil, nil)
+	wm := NewWorkflowManager(nil, nil, nil, nil, defRepo, nil, nil)
 	defs, err := wm.ListWorkflowDefinitions()
 	if err != nil {
 		t.Fatalf("ListWorkflowDefinitions returned error: %v", err)
@@ -130,7 +130,7 @@ func TestWorkflowManager_PollAndRunWorkflows(t *testing.T) {
 		},
 	}
 
-	wm := NewWorkflowManager(wfRepo, waRepo, nil, nil, &registry, nil)
+	wm := NewWorkflowManager(wfRepo, waRepo, nil, nil, nil, &registry, nil)
 	wm.executorID = 123
 
 	// Run poll
@@ -170,7 +170,7 @@ func TestRegisterWorkflowDefinitions(t *testing.T) {
 		},
 	}
 
-	wm := NewWorkflowManager(nil, nil, nil, defRepo, &registry, nil)
+	wm := NewWorkflowManager(nil, nil, nil, nil, defRepo, &registry, nil)
 
 	registerWorkflowDefinitions(context.Background(), wm)
 

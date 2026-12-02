@@ -74,7 +74,7 @@ func newTestWeb(t *testing.T) *testWeb {
 	registry := map[string]func() core.Workflow{
 		"DemoWorkflow": func() core.Workflow { return &webTestWorkflow{} },
 	}
-	manager := engine.NewWorkflowManager(wfRepo, actionRepo, execRepo, defRepo, &registry, clock)
+	manager := engine.NewWorkflowManager(wfRepo, actionRepo, execRepo, repository.NewExecutorStatsRepository(db, clock), defRepo, &registry, clock)
 
 	return &testWeb{
 		Ctrl:     NewWebController(manager, userRepo),

@@ -25,7 +25,9 @@ type WorkflowManager struct {
 	WorkflowRepo       WorkflowRepo
 	WorkflowActionRepo WorkflowActionRepo
 	executorRepo       ExecutorRepo
+	statsRepo          ExecutorStatsRepo
 	DefinitionRepo     DefinitionRepo
+	stats              *StatsCollector
 	executorID         int64
 	wakeup             chan struct{}
 	clock              core.Clock
@@ -44,6 +46,31 @@ func (wm *WorkflowManager) GetWorkflowDefinitionByName(name string) (*domain.Wor
 // ListExecutors returns recent executors ordered by last_active desc.
 func (wm *WorkflowManager) ListExecutors(limit int) ([]*domain.Executor, error) {
 	return wm.executorRepo.GetExecutorsByLastActive(limit)
+}
+
+// ListExecutorsActiveSince returns executors whose last heartbeat is at or after since.
+func (wm *WorkflowManager) ListExecutorsActiveSince(since time.Time) ([]*domain.Executor, error) {
+	return wm.executorRepo.GetExecutorsActiveSince(since)
+}
+
+// ExecutorStatsSince returns the stats rows of the given executors from since onwards.
+func (wm *WorkflowManager) ExecutorStatsSince(executorIDs []int64, since time.Time) ([]domain.ExecutorStat, error) {
+	return wm.statsRepo.FindSince(executorIDs, since)
+}
+
+// ExecutorRunTotals returns the retained finished-run count per executor.
+func (wm *WorkflowManager) ExecutorRunTotals(executorIDs []int64) (map[int64]int64, error) {
+	return wm.statsRepo.SumRunsByExecutor(executorIDs)
+}
+
+// ExecutingByExecutors returns workflows currently executing on the given executors.
+func (wm *WorkflowManager) ExecutingByExecutors(executorIDs []int64, limit int) (*[]domain.Workflow, error) {
+	return wm.WorkflowRepo.FindExecutingByExecutors(executorIDs, limit)
+}
+
+// OverdueSummary returns how many workflows are past their activation time and the oldest such time.
+func (wm *WorkflowManager) OverdueSummary() (int, sql.NullTime, error) {
+	return wm.WorkflowRepo.GetOverdueSummary()
 }
 
 // SearchWorkflows delegates to the repository to search based on request filters.
@@ -72,13 +99,15 @@ func (wm *WorkflowManager) DefinitionOverview(workflowType string) ([]repository
 }
 
 func NewWorkflowManager(workflowRepo WorkflowRepo, workflowActionRepo WorkflowActionRepo, executorRepo ExecutorRepo,
-	definitionRepo DefinitionRepo, WorkflowRegistry *map[string]func() core.Workflow, clock core.Clock) *WorkflowManager {
+	statsRepo ExecutorStatsRepo, definitionRepo DefinitionRepo, WorkflowRegistry *map[string]func() core.Workflow, clock core.Clock) *WorkflowManager {
 	return &WorkflowManager{
 		WorkflowRegistry:   WorkflowRegistry,
 		WorkflowRepo:       workflowRepo,
 		WorkflowActionRepo: workflowActionRepo,
 		executorRepo:       executorRepo,
+		statsRepo:          statsRepo,
 		DefinitionRepo:     definitionRepo,
+		stats:              NewStatsCollector(),
 		wakeup:             make(chan struct{}, 1),
 		clock:              clock,
 	}
@@ -89,26 +118,29 @@ func (wm *WorkflowManager) StartEngine(ctx context.Context, pollInterval time.Du
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
-	// Register this executor instance
-	registerExecutorInstance(ctx, wm)
-
-	registerWorkflowDefinitions(ctx, wm)
-
-	go startWorkflowRepairService(ctx, wm)
-
-	// Initialize workflow queue size from system setting ENGINE_BATCH_SIZE
+	// Initialize workflow queue size from system setting ENGINE_BATCH_SIZE.
+	// This happens before registration so the queue capacity can be recorded.
 	queueSize := config.GetSystemSettingInteger(config.ENGINE_BATCH_SIZE)
 	if queueSize <= 0 {
 		queueSize = 10 // fallback default
 	}
 	workflowQueue = make(chan core.Workflow, queueSize)
 
+	// Register this executor instance, then report its load and stats until ctx is cancelled
+	if registerExecutorInstance(ctx, wm) {
+		wm.startBackgroundLoops(ctx, heartbeatInterval, statsFlushInterval(), statsCleanupInterval)
+	}
+
+	registerWorkflowDefinitions(ctx, wm)
+
+	go startWorkflowRepairService(ctx, wm)
+
 	// log starting and number of workers
 	slog.Info("Starting workflow engine", "workers", config.GetSystemSettingInteger(config.ENGINE_EXECUTOR_SIZE), "queue_size", queueSize)
 	for i := 0; i < config.GetSystemSettingInteger(config.ENGINE_EXECUTOR_SIZE); i++ {
 		//create a new context for each worker
 		workerContext := context.WithValue(ctx, core.CtxKeyWorkerId, i)
-		go Worker(workerContext, i, wm.executorID, wm.WorkflowRepo, wm.WorkflowActionRepo, workflowQueue, nil)
+		go Worker(workerContext, i, wm.executorID, wm.WorkflowRepo, wm.WorkflowActionRepo, workflowQueue, wm.stats)
 	}
 
 	slog.Info("Workflow engine started", "poll_interval", pollInterval.String())
@@ -154,6 +186,7 @@ func startWorkflowRepairService(ctx context.Context, wm *WorkflowManager) {
 				previousExecutorId := wf.ExecutorID
 				exclusiveLock := wm.WorkflowRepo.LockWorkflowByModified(wf.ID, wf.Modified)
 				if exclusiveLock {
+					wm.stats.Repair()
 					_, _ = wm.WorkflowActionRepo.Save(&domain.WorkflowAction{
 						WorkflowID:     wf.ID,
 						ExecutorID:     wm.executorID,
@@ -310,35 +343,33 @@ func buildFlowChart(wm *WorkflowManager, name string) string {
 	return sb.String()
 }
 
-func registerExecutorInstance(ctx context.Context, wm *WorkflowManager) {
-	name := config.GetSystemSettingString("EXECUTOR_NAME")
-	if name == "" {
-		hostname, err := os.Hostname()
-		if err != nil {
-			name = "workflow-engine"
-		} else {
-			name = hostname
-		}
+// registerExecutorInstance saves this node as an executor, recording its
+// capacity, and reports whether registration succeeded.
+func registerExecutorInstance(ctx context.Context, wm *WorkflowManager) bool {
+	hostname, err := os.Hostname()
+	if err != nil {
+		hostname = ""
 	}
-	exec := &domain.Executor{Name: name, Started: time.Now(), LastActive: time.Now()}
+	name := resolveExecutorName(config.GetSystemSettingString("EXECUTOR_NAME"), hostname, os.Getenv("K_REVISION"), randomSuffix)
+	now := time.Now()
+	exec := &domain.Executor{
+		Name:          name,
+		Started:       now,
+		LastActive:    now,
+		Group:         config.GetSystemSettingString(config.ENGINE_EXECUTOR_GROUP),
+		WorkerCount:   config.GetSystemSettingInteger(config.ENGINE_EXECUTOR_SIZE),
+		QueueCapacity: cap(workflowQueue),
+		Version:       engineVersion(),
+	}
 	id, err := wm.executorRepo.Save(exec)
 	if err != nil {
-		slog.Error("Failed to register executor", "error", err)
-	} else {
-		wm.executorID = id
-		slog.Info("Registered executor", "executor_id", id, "name", name)
-		// Start heartbeat ticker to update last_active every 30s
-		hb := time.NewTicker(30 * time.Second)
-		go func(executorID int64) {
-			for range hb.C {
-				if err := wm.executorRepo.UpdateHeartbeat(executorID, time.Now(), 0, 0); err != nil {
-					slog.Error("Failed to update executor last_active", "executor_id", executorID, "error", err)
-				} else {
-					slog.Debug("Updated executor last_active", "executor_id", executorID)
-				}
-			}
-		}(id)
+		slog.ErrorContext(ctx, "Failed to register executor", "error", err)
+		return false
 	}
+	wm.executorID = id
+	slog.InfoContext(ctx, "Registered executor", "executor_id", id, "name", name, "group", exec.Group,
+		"workers", exec.WorkerCount, "queue_capacity", exec.QueueCapacity, "version", exec.Version)
+	return true
 }
 
 // pollAndRunWorkflows queries the repository for new workflows and runs them

@@ -25,7 +25,11 @@ func (c *StatsCollector) RunStarted() {
 	if c == nil {
 		return
 	}
-	b := c.busy.Add(1)
+	c.raisePeak(c.busy.Add(1))
+}
+
+// raisePeak lifts the peak to b unless it is already at least b.
+func (c *StatsCollector) raisePeak(b int64) {
 	for {
 		p := c.peak.Load()
 		if b <= p || c.peak.CompareAndSwap(p, b) {
@@ -80,6 +84,20 @@ func (c *StatsCollector) Snapshot() StatsSnapshot {
 		Errors:       int(c.errors.Swap(0)),
 		Retries:      int(c.retries.Swap(0)),
 		Repairs:      int(c.repairs.Swap(0)),
-		PeakBusy:     int(c.peak.Swap(c.busy.Load())),
+		PeakBusy:     int(c.resetPeak()),
+	}
+}
+
+// resetPeak restarts the peak from the current busy count and returns the
+// old peak. The compare-and-swap retries if a RunStarted raised the peak in
+// between, so that peak is not lost; the final raise covers a RunStarted
+// that saw the old, higher peak and so left it alone.
+func (c *StatsCollector) resetPeak() int64 {
+	for {
+		p := c.peak.Load()
+		if c.peak.CompareAndSwap(p, c.busy.Load()) {
+			c.raisePeak(c.busy.Load())
+			return p
+		}
 	}
 }
