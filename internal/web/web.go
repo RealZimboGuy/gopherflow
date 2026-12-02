@@ -577,6 +577,7 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		templatesFS,
 		"templates/fragments/header.html",
 		"templates/fragments/nav.html",
+		"templates/fragments/search_select.html",
 		"templates/search/details.html",
 		"templates/search/details_page.html",
 	)
@@ -743,6 +744,7 @@ func (wc *WebController) searchPageHandler(w http.ResponseWriter, r *http.Reques
 		templatesFS,
 		"templates/fragments/header.html",
 		"templates/fragments/nav.html",
+		"templates/fragments/search_select.html",
 		"templates/search/search.html",
 		"templates/search/results.html",
 		"templates/search/state_select.html",

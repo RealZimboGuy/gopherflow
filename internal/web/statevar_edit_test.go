@@ -35,3 +35,15 @@ func TestStateVarEditButtonByRoleAndArchive(t *testing.T) {
 		t.Error("archived workflow must not get state var Edit buttons")
 	}
 }
+
+// The Update State select is a search-select, and the details page ships the script that enhances it.
+func TestUpdateStateSelectIsSearchSelect(t *testing.T) {
+	rw := newRoleWeb(t)
+	id := rw.seedWorkflow(t, "ext-ss-details")
+	body := rw.do("GET", fmt.Sprintf("/details/%d", id), "sess-admin", nil).Body.String()
+	for _, want := range []string{`<select id="newState" data-search-select`, "initSearchSelects()"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("details page missing %q", want)
+		}
+	}
+}
