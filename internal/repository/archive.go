@@ -142,7 +142,12 @@ func (r *ArchiveRepository) moveToArchive(ids []int64, cutoff time.Time) (int, e
 		` FROM workflow_actions WHERE workflow_id IN (`+in+`)`, idArgs...); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(`DELETE FROM workflow_actions WHERE workflow_id IN (`+in+`)`, idArgs...); err != nil {
+	// Delete only the actions that were copied: an action committed after the copy stays, so the
+	// workflow delete below fails on the foreign key and the batch rolls back instead of losing it.
+	in2, idArgs2 := inClause(confirmed, len(confirmed)+1)
+	if _, err := tx.Exec(`DELETE FROM workflow_actions WHERE workflow_id IN (`+in+`)`+
+		` AND id IN (SELECT id FROM workflow_actions_archive WHERE workflow_id IN (`+in2+`))`,
+		append(append([]interface{}{}, idArgs...), idArgs2...)...); err != nil {
 		return 0, err
 	}
 	res, err := tx.Exec(`DELETE FROM workflow WHERE id IN (`+in+`)`+predicate(len(confirmed)+1),
@@ -169,13 +174,10 @@ func (r *ArchiveRepository) DeleteArchivedBatch(executorGroup string, cutoff tim
 		return 0, nil
 	}
 	batchSize = clampBatch(batchSize)
-	tx, err := r.db.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
 
-	rows, err := tx.Query(`SELECT id FROM workflow_archive WHERE executor_group = `+placeholder(1)+
+	// Select before opening the transaction: a transaction that reads and then writes can fail
+	// immediately with "database is locked" on SQLite when another writer gets in between.
+	rows, err := r.db.Query(`SELECT id FROM workflow_archive WHERE executor_group = `+placeholder(1)+
 		` AND `+dateBeforePlaceholder("archived", 2)+` ORDER BY id ASC LIMIT `+placeholder(3),
 		executorGroup, formatDateInDatabase(cutoff), batchSize)
 	if err != nil {
@@ -188,6 +190,12 @@ func (r *ArchiveRepository) DeleteArchivedBatch(executorGroup string, cutoff tim
 	if len(ids) == 0 {
 		return 0, nil
 	}
+	tx, err := r.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
 	in, args := inClause(ids, 1)
 	if _, err := tx.Exec(`DELETE FROM workflow_actions_archive WHERE workflow_id IN (`+in+`)`, args...); err != nil {
 		return 0, err
@@ -234,17 +242,12 @@ func (r *ArchiveRepository) TrimActions(executorGroup string, maxActions int, ma
 	return total, nil
 }
 
-// trimWorkflow keeps the newest maxActions actions of one workflow, in its own transaction.
+// trimWorkflow keeps the newest maxActions actions of one workflow. The id lookup runs outside any
+// transaction (see DeleteArchivedBatch); the delete is a single statement and so atomic by itself.
 func (r *ArchiveRepository) trimWorkflow(wfID int64, maxActions int) (int64, error) {
-	tx, err := r.db.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-
 	// id of the oldest action to keep = the maxActions-th newest.
 	var keepFrom int64
-	err = tx.QueryRow(`SELECT id FROM workflow_actions WHERE workflow_id = `+placeholder(1)+
+	err := r.db.QueryRow(`SELECT id FROM workflow_actions WHERE workflow_id = `+placeholder(1)+
 		` ORDER BY id DESC LIMIT 1 OFFSET `+placeholder(2), wfID, maxActions-1).Scan(&keepFrom)
 	if err == sql.ErrNoRows {
 		return 0, nil
@@ -252,23 +255,19 @@ func (r *ArchiveRepository) trimWorkflow(wfID int64, maxActions int) (int64, err
 	if err != nil {
 		return 0, err
 	}
-	res, err := tx.Exec(`DELETE FROM workflow_actions WHERE workflow_id = `+placeholder(1)+
+	res, err := r.db.Exec(`DELETE FROM workflow_actions WHERE workflow_id = `+placeholder(1)+
 		` AND id < `+placeholder(2), wfID, keepFrom)
 	if err != nil {
 		return 0, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	return n, tx.Commit()
+	return res.RowsAffected()
 }
 
 // ErrNotArchived is returned by Restore when the workflow is not in the archive.
 var ErrNotArchived = errors.New("workflow is not in the archive")
 
-// ExternalIDInUseError is returned by Restore when a workflow being restored shares its type and
-// external id with a live (not at rest) workflow.
+// ExternalIDInUseError is returned by Restore when a workflow being restored has the same external id
+// as a row in the live workflow table (any type, any status: the live table treats external ids as unique).
 type ExternalIDInUseError struct {
 	ExternalID string
 	WorkflowID int64
@@ -361,6 +360,21 @@ func lowestLiveID(q queryer, workflowType, externalID string) (int64, bool, erro
 	return id, true, nil
 }
 
+// anyLiveIDWithExternalID returns the smallest id of any live row with this external id, whatever its
+// type or status.
+func anyLiveIDWithExternalID(q queryer, externalID string) (int64, bool, error) {
+	var id int64
+	err := q.QueryRow(`SELECT id FROM workflow WHERE external_id = `+placeholder(1)+` ORDER BY id ASC LIMIT 1`,
+		externalID).Scan(&id)
+	if err == sql.ErrNoRows {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return id, true, nil
+}
+
 // LowestLiveID returns the smallest id of a not-at-rest workflow with this type and external id.
 func (r *ArchiveRepository) LowestLiveID(workflowType, externalID string) (id int64, found bool, err error) {
 	return lowestLiveID(r.db, workflowType, externalID)
@@ -410,12 +424,12 @@ func (r *ArchiveRepository) Restore(id int64, username string) error {
 		cur = wf.ParentWorkflowID.Int64
 	}
 
-	// 2. refuse if any restored external id collides with a live workflow.
+	// 2. refuse if any restored external id is held by any row in the live workflow table.
 	for _, wf := range chain {
 		if wf.ExternalID == "" {
 			continue
 		}
-		liveID, found, err := lowestLiveID(tx, wf.WorkflowType, wf.ExternalID)
+		liveID, found, err := anyLiveIDWithExternalID(tx, wf.ExternalID)
 		if err != nil {
 			return err
 		}

@@ -9,7 +9,7 @@ import (
 
 func (c *WebController) RegisterRoutes() { c.Routes(http.DefaultServeMux) }
 
-// Routes registers this controller\'s routes on mux.
+// Routes registers this controller's routes on mux.
 func (c *WebController) Routes(mux *http.ServeMux) {
 
 	// Static files (images)

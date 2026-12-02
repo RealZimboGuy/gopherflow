@@ -622,3 +622,25 @@ func TestRestoreRefusedWhenAncestorExternalIDLive(t *testing.T) {
 		t.Fatalf("live workflows = %d; want 1", c)
 	}
 }
+
+func TestRestoreRefusedWhenFinishedOtherTypeHoldsExternalID(t *testing.T) {
+	r, db, clock := newArchiveRepo(t)
+	id := insertWF(t, db, "FINISHED", "default", clock.Now().Add(-40*day), 0)
+	archiveAll(t, r, clock, 1)
+	live := insertWF(t, db, "FINISHED", "default", clock.Now(), 0)
+	if _, err := db.Exec(`UPDATE workflow SET workflow_type = 'Other' WHERE id = ?`, live); err != nil {
+		t.Fatal(err)
+	}
+
+	err := r.Restore(id, "hank")
+	var inUse *ExternalIDInUseError
+	if !errors.As(err, &inUse) || inUse.WorkflowID != live || inUse.ExternalID != "ext" {
+		t.Fatalf("err = %v; want ExternalIDInUseError for %d", err, live)
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow_archive WHERE id = ?`, id); c != 1 {
+		t.Fatalf("archive row moved despite refusal")
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow`); c != 1 {
+		t.Fatalf("live workflows = %d; want 1", c)
+	}
+}

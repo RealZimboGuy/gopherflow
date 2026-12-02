@@ -23,6 +23,7 @@ CREATE INDEX IF NOT EXISTS idx_workflow_archive_external_id ON workflow_archive 
 CREATE INDEX IF NOT EXISTS idx_workflow_archive_business_key ON workflow_archive (business_key);
 CREATE INDEX IF NOT EXISTS idx_workflow_archive_type_state ON workflow_archive (workflow_type, state);
 CREATE INDEX IF NOT EXISTS idx_workflow_archive_archived ON workflow_archive (archived);
+CREATE INDEX IF NOT EXISTS idx_workflow_archive_parent ON workflow_archive (parent_workflow_id);
 
 CREATE TABLE IF NOT EXISTS workflow_actions_archive (
     id INTEGER PRIMARY KEY,
@@ -37,3 +38,6 @@ CREATE TABLE IF NOT EXISTS workflow_actions_archive (
 );
 
 CREATE INDEX IF NOT EXISTS idx_workflow_actions_archive_workflow_id ON workflow_actions_archive (workflow_id);
+
+-- parent lookups (archive eligibility, restore) scan this column; MySQL already indexes it through the foreign key.
+CREATE INDEX IF NOT EXISTS idx_workflow_parent_workflow_id ON workflow (parent_workflow_id);

@@ -23,6 +23,7 @@ CREATE INDEX idx_workflow_archive_external_id ON workflow_archive (external_id(1
 CREATE INDEX idx_workflow_archive_business_key ON workflow_archive (business_key(191));
 CREATE INDEX idx_workflow_archive_type_state ON workflow_archive (workflow_type(191), state(191));
 CREATE INDEX idx_workflow_archive_archived ON workflow_archive (archived);
+CREATE INDEX idx_workflow_archive_parent ON workflow_archive (parent_workflow_id);
 
 CREATE TABLE IF NOT EXISTS workflow_actions_archive (
     id BIGINT PRIMARY KEY,

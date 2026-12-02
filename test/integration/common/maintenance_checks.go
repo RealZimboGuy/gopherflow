@@ -212,6 +212,7 @@ func (m *maintenanceCheck) archiveEndToEnd() int64 {
 	// a live workflow, equally old, must be left alone
 	liveID := m.createLiveOld()
 
+	// the first run is scheduled one interval after Init, so trigger it explicitly
 	if err := m.workflows.UpdateNextActivationSpecific(m.maintID, time.Now().Add(-time.Second)); err != nil {
 		t.Fatalf("schedule maintenance: %v", err)
 	}
@@ -512,7 +513,7 @@ func (m *maintenanceCheck) archiveOne(id int64) {
 	}
 }
 
-// restore is refused with 409 when a live workflow has the same external id.
+// restore is refused with 409 when any live workflow (any type or status) has the same external id.
 func (m *maintenanceCheck) restoreRefusedOnDuplicateExternalID() {
 	t := m.t
 	const ext = "repo-duplicate-external-id"
@@ -520,8 +521,8 @@ func (m *maintenanceCheck) restoreRefusedOnDuplicateExternalID() {
 	m.archiveOne(id)
 	now := time.Now().UTC()
 	live := &domain.Workflow{
-		Status: "IN_PROGRESS", Created: now, Modified: now, ExecutorGroup: repoGroup,
-		WorkflowType: "QuickWorkflow", ExternalID: ext, State: "Init",
+		Status: "FINISHED", Created: now, Modified: now, ExecutorGroup: repoGroup,
+		WorkflowType: "SomeOtherWorkflow", ExternalID: ext, State: "End",
 	}
 	if _, err := m.workflows.Save(live); err != nil {
 		t.Fatalf("save live duplicate: %v", err)

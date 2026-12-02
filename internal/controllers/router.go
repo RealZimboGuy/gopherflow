@@ -5,7 +5,7 @@ import "net/http"
 // RegisterRoutes wires the HTTP routes for this controller.
 func (c *WorkflowsController) RegisterRoutes() { c.Routes(http.DefaultServeMux) }
 
-// Routes registers this controller\'s routes on mux.
+// Routes registers this controller's routes on mux.
 func (c *WorkflowsController) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/workflows", c.RequireAdmin(c.handleCreateWorkflow))
 	mux.HandleFunc("/api/workflows/{id}", c.RequireAuth(c.handleGetWorkflowById))
@@ -21,13 +21,13 @@ func (c *WorkflowsController) Routes(mux *http.ServeMux) {
 }
 func (c *ActionsController) RegisterRoutes() { c.Routes(http.DefaultServeMux) }
 
-// Routes registers this controller\'s routes on mux.
+// Routes registers this controller's routes on mux.
 func (c *ActionsController) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/actions/byWorkflowId/{id}", c.RequireAuth(c.handleGetActionsForWorkflow))
 }
 func (c *ExecutorsController) RegisterRoutes() { c.Routes(http.DefaultServeMux) }
 
-// Routes registers this controller\'s routes on mux.
+// Routes registers this controller's routes on mux.
 func (c *ExecutorsController) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/executors", c.RequireAuth(c.handleGetExecutors))
 }
