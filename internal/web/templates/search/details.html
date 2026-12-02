@@ -228,6 +228,9 @@
                             <tr>
                                 <th class="text-left px-4 py-2 text-gray-600 font-medium">Key</th>
                                 <th class="text-left px-4 py-2 text-gray-600 font-medium">Value (JSON)</th>
+                                {{- if and $.IsAdmin (not $.Archived) }}
+                                <th class="px-4 py-2"></th>
+                                {{- end }}
                             </tr>
                             </thead>
                             <tbody>
@@ -237,6 +240,12 @@
                                 <td class="px-4 py-2">
                                     <textarea class="w-full p-2 border border-gray-200 rounded font-mono text-sm" rows="6" readonly>{{ $v }}</textarea>
                                 </td>
+                                {{- if and $.IsAdmin (not $.Archived) }}
+                                <td class="px-4 py-2 align-top">
+                                    <button type="button" data-sv-edit="{{ $k }}" title="Edit this variable"
+                                            class="px-3 py-1 rounded border border-cyan-200 text-slate-700 hover:bg-cyan-600 hover:text-white">Edit</button>
+                                </td>
+                                {{- end }}
                             </tr>
                             {{- end }}
                             </tbody>
@@ -405,6 +414,16 @@
                                 }
                             }
                             btn?.addEventListener('click', submitVar);
+                            // Edit on a StateVars row: open the update form with that key and its current value.
+                            document.querySelectorAll('[data-sv-edit]').forEach(function(b){
+                                b.addEventListener('click', function(){
+                                    hide(err); hide(ok);
+                                    keyEl.value = b.dataset.svEdit;
+                                    valEl.value = b.closest('tr').querySelector('textarea').value;
+                                    wfShowTab('updatevar');
+                                    valEl.focus();
+                                });
+                            });
                             form?.addEventListener('submit', function(e){ e.preventDefault(); submitVar(); });
                         })();
                     </script>
