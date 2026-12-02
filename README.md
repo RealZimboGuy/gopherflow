@@ -51,6 +51,7 @@ Choose **Temporal** if you need signals and queries, workers in several language
 - Persistent storage (Postgres, SQLite, Mysql supported) with action history
 - Concurrent execution with executor registration, heartbeats, and stuck-workflow repair
 - Web console (dashboard, search, definitions with diagrams, live executor load and throughput graphs, details)
+- Built-in maintenance workflow that archives old finished workflows, deletes old archived ones and trims long action histories; archived workflows stay searchable and can be restored
 - Mermaid-like flow visualization generated from workflow definitions
 - Container-friendly, single-binary deployment
 - Parent / Child Workflows
@@ -169,6 +170,87 @@ Search filters by ID, external ID or business key, status, workflow type,
 state and executor group. The State filter lists the states of the selected
 workflow type, so it is enabled once a type is chosen.
 
+Tick **Search archived** to search the archive instead of the live workflows
+(see below). Archived results are marked "Archived" and open a read-only details
+page.
+
+### Maintenance and archiving
+
+The `workflow` and `workflow_actions` tables grow without bound, so GopherFlow
+runs a built-in workflow, `gopherflowMaintenance`, that keeps them small. You
+do not register it. On start, each node's executor group gets one instance
+(external ID `gopherflowMaintenance:<group>`, shown with the other workflows in
+the console) unless a live one already exists. Each run, in this order:
+
+1. **Deletes from the archive** the archived workflows (and their actions)
+   archived more than `deleteArchivedAfterDays` ago.
+2. **Archives** workflows with status FINISHED, FAILED or ERROR that were last
+   modified more than `archiveAfterDays` ago, moving the workflow and its
+   actions to the `workflow_archive` and `workflow_actions_archive` tables in
+   one transaction. A workflow that is still live is never archived, a parent
+   waits until its children are archived, and a child is kept while its parent
+   is still running. A workflow parked in a Manual state has status FINISHED
+   and is archived like any other.
+3. **Trims action history**: a live workflow with more than
+   `maxActionsPerWorkflow` action rows loses its oldest rows. Trimmed rows are
+   deleted permanently, not archived. The limit is not hard: a workflow can
+   pass it between runs.
+
+Each run writes a `LOG` action on the maintenance instance, such as
+`Archived:120 Deleted archived:40 Trimmed actions:300`, or `No actions`. A run
+stops starting new batches after 60 seconds and, if work is left, runs again
+in a minute instead of waiting for the full interval. A problem in a run (a bad
+variable, a database error) is reported in that action and tried again at the
+next interval; it does not stop the workflow.
+
+The retention is set by state variables on the maintenance instance. They are
+created with these defaults, so you can edit them from the details page or the
+API without a redeploy. An edit applies from the next run. `0` turns that step
+off (for the interval and batch size it means "use the default").
+
+| State variable | Default | Meaning |
+| --- | --- | --- |
+| `archiveAfterDays` | `30` | Days a finished workflow rests before it is archived (`0` = off) |
+| `deleteArchivedAfterDays` | `365` | Days an archived workflow is kept, counted from when it was archived (`0` = off) |
+| `runIntervalMinutes` | `60` | Minutes between runs |
+| `batchSize` | `500` | Workflows moved or deleted per transaction (at most 500) |
+| `maxActionsPerWorkflow` | `1000` | Newest action rows kept per live workflow (`0` = off) |
+
+A value that is not a non-negative integer turns that step off for the run and
+is reported in the run's action. Day counts above 36500 are rejected.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `GFLOW_MAINTENANCE_ENABLED` | `true` | Create the maintenance instance on start. When `false` nothing is created; an instance that already exists is left alone, so stop it from the console |
+
+**Reading the archive.** Search can look in the archive (the "Search archived"
+checkbox, or `"archived": true` in `POST /api/workflows/search`).
+`GET /api/workflows/{id}` and `GET /api/actions/byWorkflowId/{id}` fall back to
+the archive, and the workflow response carries `archived` and `archivedAt`.
+Archived workflows cannot be changed: every other endpoint looks only at the
+live table and answers not found. The home overview and definition counts show
+live workflows only. A new workflow may reuse the external ID of an archived
+one.
+
+**Restore.** The details page of an archived workflow has a "Restore to
+active" button, and `POST /api/workflows/{id}/restore` does the same (200, 404
+if the workflow is not archived, 409 if a live workflow already has its
+external ID). The workflow and its actions return to the live tables with their
+original IDs, `modified` is set to now so the next run does not archive it
+again, and a `RESTORED` action records who did it. Status, state and state
+variables are unchanged; move it on with the normal controls. An archived parent
+is restored with it, since the live table needs it; children stay in the
+archive.
+
+**Upgrading.** The release adds migration 000005, which creates the two archive
+tables. On the first run, workflows that have been at rest for more than 30 days
+move to the archive and workflows with more than 1000 action rows lose their
+oldest ones. Nothing is deleted from the archive for a year, because that age
+counts from the moment of archiving. If you do not want this, set
+`GFLOW_MAINTENANCE_ENABLED=false` before upgrading, or change `archiveAfterDays`
+and `maxActionsPerWorkflow` on the maintenance instance (to `0` to turn them off)
+before it runs again.
+
 ## REST API
 
 GopherFlow provides a REST API for programmatic interaction with workflows. A Postman collection is available in the `postman` directory to help you get started:
@@ -182,10 +264,11 @@ GopherFlow provides a REST API for programmatic interaction with workflows. A Po
 2. **Create Workflow** - `POST /api/workflows`
 3. **Get Workflow Details** - `GET /api/workflows/{id}`
 4. **Get Workflow by External ID** - `GET /api/workflowByExternalId/{externalId}`
-5. **Search Workflows** - `POST /api/workflows/search`
+5. **Search Workflows** - `POST /api/workflows/search` - add `"archived": true` to search the archive
 6. **Create and Wait** - `POST /api/createAndWait` - Create a workflow and wait for it to reach specific states
 7. **Update State and Wait** - `POST /api/workflows/{id}/stateAndWait` - Update a workflow's state and wait for it to reach specific states (`{id}` may be the numeric ID or the external ID)
 8. **Get Executors** - `GET /api/executors` - The 20 most recently active nodes with their group, worker count, queue capacity, version and the busy workers and queue depth from their last heartbeat
+9. **Restore Archived Workflow** - `POST /api/workflows/{id}/restore` - Move an archived workflow (and any archived parent) back to the live tables
 
 To use the Postman collection:
 1. Import the collection into Postman
