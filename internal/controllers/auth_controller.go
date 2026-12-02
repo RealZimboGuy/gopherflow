@@ -28,9 +28,7 @@ func (wc *AuthController) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 		if c, err := r.Cookie("sessionId"); err == nil && c.Value != "" {
 			u, err := wc.UserRepo.FindBySessionID(c.Value, time.Now().UTC())
 			if err == nil && isUserEnabled(u) {
-				ctx := context.WithValue(r.Context(), core.CtxKeyUsername, u.Username)
-				r = r.WithContext(ctx)
-				next(w, r)
+				next(w, withUser(r, u))
 				return
 			}
 		}
@@ -41,11 +39,8 @@ func (wc *AuthController) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 			u, err := wc.UserRepo.FindByApiKey(apiKey)
 			if err == nil && isUserEnabled(u) {
 
-				// Add the username to the request context
-				ctx := context.WithValue(r.Context(), core.CtxKeyUsername, u.Username)
-				r = r.WithContext(ctx)
-				// Proceed as authenticated
-				next(w, r)
+				// Proceed as authenticated, with the username and role in the request context
+				next(w, withUser(r, u))
 				return
 			}
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
@@ -54,6 +49,43 @@ func (wc *AuthController) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 		// Otherwise redirect to login for browser flows
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 	}
+}
+
+// withUser returns r with the user's name and role (re-read from the database on every request, so a demotion
+// takes effect immediately) stored in its context.
+func withUser(r *http.Request, u *domain.User) *http.Request {
+	ctx := context.WithValue(r.Context(), core.CtxKeyUsername, u.Username)
+	ctx = context.WithValue(ctx, core.CtxKeyUserRole, u.EffectiveRole())
+	return r.WithContext(ctx)
+}
+
+// IsAdmin reports whether the authenticated user of r has the ADMIN role. A request that carries no role
+// (not authenticated through RequireAuth) is not an admin.
+func IsAdmin(r *http.Request) bool {
+	role, _ := r.Context().Value(core.CtxKeyUserRole).(string)
+	return role == domain.RoleAdmin
+}
+
+// ForbiddenMessage is the body of the 403 returned to a read-only user.
+const ForbiddenMessage = "Forbidden: read-only user"
+
+// RequireAdmin is RequireAuth plus a 403 for any user whose role is not ADMIN.
+func (wc *AuthController) RequireAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return wc.RequireAdminOr(next, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, ForbiddenMessage, http.StatusForbidden)
+	})
+}
+
+// RequireAdminOr is like RequireAdmin but lets the caller render the 403 response.
+func (wc *AuthController) RequireAdminOr(next http.HandlerFunc, forbidden http.HandlerFunc) http.HandlerFunc {
+	return wc.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
+		// RequireAuth lets /login through unauthenticated; never treat that as an admin.
+		if !IsAdmin(r) {
+			forbidden(w, r)
+			return
+		}
+		next(w, r)
+	})
 }
 
 func isUserEnabled(u *domain.User) bool {

@@ -51,6 +51,7 @@ type searchResultsVM struct {
 type searchPageData struct {
 	Title         string
 	CurrentPath   string
+	IsAdmin       bool
 	ResultsData   searchResultsVM
 	WorkflowTypes []string
 	StateSelect   stateSelectVM
@@ -83,11 +84,13 @@ func (wc *WebController) handler(w http.ResponseWriter, r *http.Request) {
 		Heading     string
 		Content     string
 		CurrentPath string
+		IsAdmin     bool
 	}{
 		Title:       "Dashboard",
 		Heading:     "Welcome to GopherFlow",
 		Content:     "",
 		CurrentPath: r.URL.Path,
+		IsAdmin:     controllers.IsAdmin(r),
 	}
 
 	// Parse the template file with custom funcs (hasPrefix used in nav)
@@ -253,11 +256,13 @@ func (wc *WebController) definitionsHandler(w http.ResponseWriter, r *http.Reque
 	data := struct {
 		Title       string
 		CurrentPath string
+		IsAdmin     bool
 		RequestURI  string
 		Definitions []WorkflowDefinitionModel
 	}{
 		Title:       "Workflow Definitions",
 		CurrentPath: r.URL.Path,
+		IsAdmin:     controllers.IsAdmin(r),
 		RequestURI:  r.URL.Path,
 		Definitions: models,
 	}
@@ -466,6 +471,7 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		Title              string
 		RequestURI         string
 		CurrentPath        string
+		IsAdmin            bool
 		Workflow           workflowVM
 		WorkflowDefinition defVM
 		Actions            []actionVM
@@ -548,6 +554,7 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		Title:              fmt.Sprintf("Workflow %d - %s", wf.ID, wf.WorkflowType),
 		RequestURI:         r.URL.Path,
 		CurrentPath:        r.URL.Path,
+		IsAdmin:            controllers.IsAdmin(r),
 		Workflow:           wvm,
 		WorkflowDefinition: dvm,
 		Actions:            actionRows,
@@ -660,6 +667,7 @@ func (wc *WebController) definitionByNameHandler(w http.ResponseWriter, r *http.
 	type detailModel struct {
 		Title              string
 		RequestURI         string
+		IsAdmin            bool
 		WorkflowDefinition defVM
 		States             []stateRow
 		Totals             struct{ New, Scheduled, Executing, InProgress, Finished int }
@@ -668,6 +676,7 @@ func (wc *WebController) definitionByNameHandler(w http.ResponseWriter, r *http.
 	data := detailModel{
 		Title:              "Workflow Definition - " + def.Name,
 		RequestURI:         r.URL.Path,
+		IsAdmin:            controllers.IsAdmin(r),
 		WorkflowDefinition: dvm,
 		States:             stateRows,
 		Totals:             totals,
@@ -708,6 +717,7 @@ func (wc *WebController) searchPageHandler(w http.ResponseWriter, r *http.Reques
 	data := searchPageData{
 		Title:       "Search Workflows",
 		CurrentPath: r.URL.Path,
+		IsAdmin:     controllers.IsAdmin(r),
 		ResultsData: searchResultsVM{
 			Workflows:     nil,
 			Results:       0,
@@ -904,10 +914,12 @@ func (wc *WebController) settingsHandler(w http.ResponseWriter, r *http.Request)
 	data := struct {
 		Title       string
 		CurrentPath string
+		IsAdmin     bool
 		Rows        []kv
 	}{
 		Title:       "Settings",
 		CurrentPath: r.URL.Path,
+		IsAdmin:     controllers.IsAdmin(r),
 		Rows:        rows,
 	}
 	tmpl, err := template.New("").Funcs(template.FuncMap{"hasPrefix": hasPrefix}).ParseFS(
@@ -938,11 +950,13 @@ func (wc *WebController) createWorkflowPageHandler(w http.ResponseWriter, r *htt
 	data := struct {
 		Title        string
 		CurrentPath  string
+		IsAdmin      bool
 		RequestURI   string
 		WorkflowType string
 	}{
 		Title:        "Create Workflow - " + name,
 		CurrentPath:  r.URL.Path,
+		IsAdmin:      controllers.IsAdmin(r),
 		RequestURI:   r.URL.Path,
 		WorkflowType: name,
 	}
@@ -1120,6 +1134,11 @@ func (wc *WebController) logoutHandler(w http.ResponseWriter, r *http.Request) {
 
 // usersHandler displays a list of all users
 func (wc *WebController) usersHandler(w http.ResponseWriter, r *http.Request) {
+	wc.renderUsers(w, r, "", http.StatusOK)
+}
+
+// renderUsers renders the users list; errMsg, when set, is shown as an error banner with the given status.
+func (wc *WebController) renderUsers(w http.ResponseWriter, r *http.Request, errMsg string, status int) {
 	users, err := wc.userRepo.FindAll()
 	if err != nil {
 		slog.Error("Failed to get users", "error", err)
@@ -1135,6 +1154,7 @@ func (wc *WebController) usersHandler(w http.ResponseWriter, r *http.Request) {
 		Created   string
 		Enabled   string
 		SessionID string
+		Role      string
 	}
 
 	userList := make([]userVM, 0)
@@ -1171,6 +1191,7 @@ func (wc *WebController) usersHandler(w http.ResponseWriter, r *http.Request) {
 				Created:   created,
 				Enabled:   enabled,
 				SessionID: sessionID,
+				Role:      roleLabel(u.EffectiveRole()),
 			})
 		}
 	}
@@ -1178,11 +1199,15 @@ func (wc *WebController) usersHandler(w http.ResponseWriter, r *http.Request) {
 	data := struct {
 		Title       string
 		CurrentPath string
+		IsAdmin     bool
 		Users       []userVM
+		Error       string
 	}{
 		Title:       "User Management",
-		CurrentPath: r.URL.Path,
+		CurrentPath: "/users",
+		IsAdmin:     controllers.IsAdmin(r),
 		Users:       userList,
+		Error:       errMsg,
 	}
 
 	tmpl, err := template.New("").Funcs(template.FuncMap{"hasPrefix": hasPrefix}).ParseFS(
@@ -1196,11 +1221,37 @@ func (wc *WebController) usersHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if err := tmpl.ExecuteTemplate(w, "users", data); err != nil {
+	var buf bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&buf, "users", data); err != nil {
 		slog.Error("Failed to execute users template", "error", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if status != http.StatusOK {
+		w.WriteHeader(status)
+	}
+	_, _ = w.Write(buf.Bytes())
+}
+
+// roleLabel is the human readable name of a role.
+func roleLabel(role string) string {
+	if role == domain.RoleReadOnly {
+		return "Read only"
+	}
+	return "Admin"
+}
+
+// lastAdminBlocked reports whether changing target so that it is no longer an enabled admin (or deleting it)
+// would leave the system without an enabled admin. Checked immediately before the change; no locking.
+func (wc *WebController) lastAdminBlocked(target *domain.User) (bool, error) {
+	if target.EffectiveRole() != domain.RoleAdmin || !target.Enabled.Valid || !target.Enabled.Bool {
+		return false, nil
+	}
+	n, err := wc.userRepo.CountEnabledAdmins()
+	if err != nil {
+		return false, err
+	}
+	return n <= 1, nil
 }
 
 // createUserHandler displays the form to create a new user
@@ -1208,9 +1259,11 @@ func (wc *WebController) createUserHandler(w http.ResponseWriter, r *http.Reques
 	data := struct {
 		Title       string
 		CurrentPath string
+		IsAdmin     bool
 	}{
 		Title:       "Create User",
 		CurrentPath: r.URL.Path,
+		IsAdmin:     controllers.IsAdmin(r),
 	}
 
 	tmpl, err := template.New("").Funcs(template.FuncMap{"hasPrefix": hasPrefix}).ParseFS(
@@ -1242,9 +1295,14 @@ func (wc *WebController) createUserSubmitHandler(w http.ResponseWriter, r *http.
 	password := r.FormValue("password")
 	apiKey := r.FormValue("apiKey")
 	enabledStr := r.FormValue("enabled")
+	role := r.FormValue("role")
 
 	if username == "" || password == "" {
 		http.Error(w, "Username and password are required", http.StatusBadRequest)
+		return
+	}
+	if !domain.ValidRole(role) {
+		http.Error(w, "Role must be ADMIN or READ_ONLY", http.StatusBadRequest)
 		return
 	}
 
@@ -1274,6 +1332,7 @@ func (wc *WebController) createUserSubmitHandler(w http.ResponseWriter, r *http.
 		Password: string(hashedPassword),
 		Created:  sql.NullTime{Time: time.Now().UTC(), Valid: true},
 		Enabled:  sql.NullBool{Bool: enabledStr == "on", Valid: true},
+		Role:     role,
 	}
 
 	if apiKey != "" {
@@ -1316,18 +1375,24 @@ func (wc *WebController) editUserHandler(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "User not found", http.StatusNotFound)
 		return
 	}
+	wc.renderEditUser(w, r, user, "", http.StatusOK)
+}
 
+// renderEditUser renders the edit form for user; errMsg, when set, is shown as an error banner with the given status.
+func (wc *WebController) renderEditUser(w http.ResponseWriter, r *http.Request, user *domain.User, errMsg string, status int) {
 	// Create view model
 	type userVM struct {
 		ID       int64
 		Username string
 		ApiKey   string
 		Enabled  string
+		Role     string
 	}
 
 	vm := userVM{
 		ID:       user.ID,
 		Username: user.Username,
+		Role:     user.EffectiveRole(),
 	}
 
 	if user.ApiKey.Valid {
@@ -1345,11 +1410,15 @@ func (wc *WebController) editUserHandler(w http.ResponseWriter, r *http.Request)
 	data := struct {
 		Title       string
 		CurrentPath string
+		IsAdmin     bool
 		User        userVM
+		Error       string
 	}{
 		Title:       "Edit User",
-		CurrentPath: r.URL.Path,
+		CurrentPath: "/users/" + strconv.FormatInt(user.ID, 10) + "/edit",
+		IsAdmin:     controllers.IsAdmin(r),
 		User:        vm,
+		Error:       errMsg,
 	}
 
 	tmpl, err := template.New("").Funcs(template.FuncMap{"hasPrefix": hasPrefix}).ParseFS(
@@ -1363,11 +1432,16 @@ func (wc *WebController) editUserHandler(w http.ResponseWriter, r *http.Request)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if err := tmpl.ExecuteTemplate(w, "edit_user", data); err != nil {
+	var buf bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&buf, "edit_user", data); err != nil {
 		slog.Error("Failed to execute edit user template", "error", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if status != http.StatusOK {
+		w.WriteHeader(status)
+	}
+	_, _ = w.Write(buf.Bytes())
 }
 
 // editUserSubmitHandler processes the form submission to update a user
@@ -1404,9 +1478,14 @@ func (wc *WebController) editUserSubmitHandler(w http.ResponseWriter, r *http.Re
 	username := strings.TrimSpace(r.FormValue("username"))
 	apiKey := r.FormValue("apiKey")
 	enabledStr := r.FormValue("enabled")
+	role := r.FormValue("role")
 
 	if username == "" {
 		http.Error(w, "Username is required", http.StatusBadRequest)
+		return
+	}
+	if !domain.ValidRole(role) {
+		http.Error(w, "Role must be ADMIN or READ_ONLY", http.StatusBadRequest)
 		return
 	}
 
@@ -1432,8 +1511,22 @@ func (wc *WebController) editUserSubmitHandler(w http.ResponseWriter, r *http.Re
 
 	enabled := sql.NullBool{Bool: enabledStr == "on", Valid: true}
 
+	// Refuse to disable or demote the last enabled admin
+	if role != domain.RoleAdmin || !enabled.Bool {
+		blocked, err := wc.lastAdminBlocked(existingUser)
+		if err != nil {
+			slog.Error("Failed to count admins", "error", err)
+			http.Error(w, "Server error", http.StatusInternalServerError)
+			return
+		}
+		if blocked {
+			wc.renderEditUser(w, r, existingUser, controllers.ErrLastAdmin, http.StatusConflict)
+			return
+		}
+	}
+
 	// Save changes
-	err = wc.userRepo.UpdateUser(id, username, apiKeyNull, enabled)
+	err = wc.userRepo.UpdateUser(id, username, apiKeyNull, enabled, role)
 	if err != nil {
 		slog.Error("Failed to update user", "id", id, "error", err)
 		http.Error(w, "Failed to update user", http.StatusInternalServerError)
@@ -1477,6 +1570,18 @@ func (wc *WebController) deleteUserHandler(w http.ResponseWriter, r *http.Reques
 	}
 	if user == nil {
 		http.Error(w, "User not found", http.StatusNotFound)
+		return
+	}
+
+	// Refuse to delete the last enabled admin
+	blocked, err := wc.lastAdminBlocked(user)
+	if err != nil {
+		slog.Error("Failed to count admins", "error", err)
+		http.Error(w, "Server error", http.StatusInternalServerError)
+		return
+	}
+	if blocked {
+		wc.renderUsers(w, r, controllers.ErrLastAdmin, http.StatusConflict)
 		return
 	}
 

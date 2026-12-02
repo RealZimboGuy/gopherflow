@@ -53,7 +53,9 @@
                         <td class="px-4 py-2 ">{{ .Created }}</td>
                         <td class="px-4 py-2 ">{{ .Updated }}</td>
                         <td class="px-4 py-2 text-right">
+                            {{- if $.IsAdmin }}
                             <a href="/definitions/{{ .Name }}/create" onclick="event.stopPropagation();" class="inline-block bg-cyan-600 text-white px-3 py-1 rounded hover:bg-white hover:text-cyan-600 border border-cyan-600 transition-colors">Create</a>
+                            {{- end }}
                         </td>
                     </tr>
                     {{- end }}

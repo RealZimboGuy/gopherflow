@@ -27,9 +27,13 @@ func (r *UserRepository) Save(u *domain.User) (int64, error) {
 	}
 
 	base := `
-        INSERT INTO users (username, password, retry_count, session_id,api_key, sessionExpiry, created, enabled)
-        VALUES (` + placeholder(1) + `,` + placeholder(2) + `,` + placeholder(3) + `,` + placeholder(4) + `,` + placeholder(5) + `,` + placeholder(6) + `,` + placeholder(7) + `,` + placeholder(8) + `)
+        INSERT INTO users (username, password, retry_count, session_id,api_key, sessionExpiry, created, enabled, role)
+        VALUES (` + placeholder(1) + `,` + placeholder(2) + `,` + placeholder(3) + `,` + placeholder(4) + `,` + placeholder(5) + `,` + placeholder(6) + `,` + placeholder(7) + `,` + placeholder(8) + `,` + placeholder(9) + `)
     `
+
+	if u.Role == "" {
+		u.Role = domain.RoleAdmin
+	}
 
 	var id int64
 	var err error
@@ -44,6 +48,7 @@ func (r *UserRepository) Save(u *domain.User) (int64, error) {
 			u.SessionExpiry,
 			u.Created,
 			u.Enabled,
+			u.Role,
 		).Scan(&id)
 	} else {
 		res, e := r.db.Exec(base,
@@ -55,6 +60,7 @@ func (r *UserRepository) Save(u *domain.User) (int64, error) {
 			u.SessionExpiry,
 			u.Created,
 			u.Enabled,
+			u.Role,
 		)
 		if e != nil {
 			err = e
@@ -77,13 +83,14 @@ func (r *UserRepository) Save(u *domain.User) (int64, error) {
 // FindByUsername fetches a user by exact username. Returns (nil, nil) if not found.
 func (r *UserRepository) FindByUsername(username string) (*domain.User, error) {
 	query := `
-        SELECT id, username, password, retry_count, session_id, api_key,sessionExpiry, created, enabled
+        SELECT id, username, password, retry_count, session_id, api_key,sessionExpiry, created, enabled, role
         FROM users
         WHERE username =` + placeholder(1) + `
         LIMIT 1
     `
 
 	var u domain.User
+	var role sql.NullString
 	err := r.db.QueryRow(query, username).Scan(
 		&u.ID,
 		&u.Username,
@@ -94,6 +101,7 @@ func (r *UserRepository) FindByUsername(username string) (*domain.User, error) {
 		&u.SessionExpiry,
 		&u.Created,
 		&u.Enabled,
+		&role,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -101,18 +109,20 @@ func (r *UserRepository) FindByUsername(username string) (*domain.User, error) {
 	if err != nil {
 		return nil, err
 	}
+	u.Role = roleOrAdmin(role)
 	return &u, nil
 }
 
 // FindBySessionID fetches a user by session_id and ensures sessionExpiry is in the future.
 func (r *UserRepository) FindBySessionID(sessionID string, now time.Time) (*domain.User, error) {
 	query := `
-        SELECT id, username, password, retry_count, session_id,api_key, sessionExpiry, created, enabled
+        SELECT id, username, password, retry_count, session_id,api_key, sessionExpiry, created, enabled, role
         FROM users
         WHERE session_id = ` + placeholder(1) + ` AND sessionExpiry > ` + placeholder(2) + `
         LIMIT 1
     `
 	var u domain.User
+	var role sql.NullString
 	err := r.db.QueryRow(query, sessionID, now).Scan(
 		&u.ID,
 		&u.Username,
@@ -123,6 +133,7 @@ func (r *UserRepository) FindBySessionID(sessionID string, now time.Time) (*doma
 		&u.SessionExpiry,
 		&u.Created,
 		&u.Enabled,
+		&role,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -130,6 +141,7 @@ func (r *UserRepository) FindBySessionID(sessionID string, now time.Time) (*doma
 	if err != nil {
 		return nil, err
 	}
+	u.Role = roleOrAdmin(role)
 	return &u, nil
 }
 
@@ -158,12 +170,13 @@ func (r *UserRepository) ClearSessionBySessionID(sessionID string) error {
 // FindByApiKey fetches a user by api_key (exact match). Returns (nil, nil) if not found.
 func (r *UserRepository) FindByApiKey(apiKey string) (*domain.User, error) {
 	query := `
-        SELECT id, username, password, retry_count, session_id, api_key,sessionExpiry, created, enabled
+        SELECT id, username, password, retry_count, session_id, api_key,sessionExpiry, created, enabled, role
         FROM users
         WHERE api_key = ` + placeholder(1) + `
         LIMIT 1
     `
 	var u domain.User
+	var role sql.NullString
 	err := r.db.QueryRow(query, apiKey).Scan(
 		&u.ID,
 		&u.Username,
@@ -174,6 +187,7 @@ func (r *UserRepository) FindByApiKey(apiKey string) (*domain.User, error) {
 		&u.SessionExpiry,
 		&u.Created,
 		&u.Enabled,
+		&role,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -181,13 +195,14 @@ func (r *UserRepository) FindByApiKey(apiKey string) (*domain.User, error) {
 	if err != nil {
 		return nil, err
 	}
+	u.Role = roleOrAdmin(role)
 	return &u, nil
 }
 
 // FindAll returns all users ordered by id ascending.
 func (r *UserRepository) FindAll() (*[]domain.User, error) {
 	query := `
-        SELECT id, username, password, retry_count, session_id, api_key,sessionExpiry, created, enabled
+        SELECT id, username, password, retry_count, session_id, api_key,sessionExpiry, created, enabled, role
         FROM users
         ORDER BY id ASC
     `
@@ -201,6 +216,7 @@ func (r *UserRepository) FindAll() (*[]domain.User, error) {
 	users := make([]domain.User, 0)
 	for rows.Next() {
 		var u domain.User
+		var role sql.NullString
 		if err := rows.Scan(
 			&u.ID,
 			&u.Username,
@@ -211,9 +227,11 @@ func (r *UserRepository) FindAll() (*[]domain.User, error) {
 			&u.SessionExpiry,
 			&u.Created,
 			&u.Enabled,
+			&role,
 		); err != nil {
 			return nil, err
 		}
+		u.Role = roleOrAdmin(role)
 		users = append(users, u)
 	}
 
@@ -227,13 +245,14 @@ func (r *UserRepository) FindAll() (*[]domain.User, error) {
 // FindById fetches a user by ID. Returns (nil, nil) if not found.
 func (r *UserRepository) FindById(id int64) (*domain.User, error) {
 	query := `
-        SELECT id, username, password, retry_count, session_id, api_key,sessionExpiry, created, enabled
+        SELECT id, username, password, retry_count, session_id, api_key,sessionExpiry, created, enabled, role
         FROM users
         WHERE id = ` + placeholder(1) + `
         LIMIT 1
     `
 
 	var u domain.User
+	var role sql.NullString
 	err := r.db.QueryRow(query, id).Scan(
 		&u.ID,
 		&u.Username,
@@ -244,6 +263,7 @@ func (r *UserRepository) FindById(id int64) (*domain.User, error) {
 		&u.SessionExpiry,
 		&u.Created,
 		&u.Enabled,
+		&role,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -251,6 +271,7 @@ func (r *UserRepository) FindById(id int64) (*domain.User, error) {
 	if err != nil {
 		return nil, err
 	}
+	u.Role = roleOrAdmin(role)
 	return &u, nil
 }
 
@@ -264,15 +285,40 @@ func (r *UserRepository) DeleteById(id int64) error {
 	return err
 }
 
-// UpdateUser updates a user's username, API key, and enabled status.
-func (r *UserRepository) UpdateUser(id int64, username string, apiKey sql.NullString, enabled sql.NullBool) error {
+// roleOrAdmin maps a NULL or empty role column to ADMIN, so rows that predate roles keep full access.
+func roleOrAdmin(role sql.NullString) string {
+	if !role.Valid || role.String == "" {
+		return domain.RoleAdmin
+	}
+	return role.String
+}
+
+// UpdateUser updates a user's username, API key, enabled status and role.
+func (r *UserRepository) UpdateUser(id int64, username string, apiKey sql.NullString, enabled sql.NullBool, role string) error {
+	if role == "" {
+		role = domain.RoleAdmin
+	}
 	query := `
         UPDATE users
         SET username = ` + placeholder(1) + `,
             api_key = ` + placeholder(2) + `,
-            enabled = ` + placeholder(3) + `
-        WHERE id = ` + placeholder(4) + `
+            enabled = ` + placeholder(3) + `,
+            role = ` + placeholder(4) + `
+        WHERE id = ` + placeholder(5) + `
     `
-	_, err := r.db.Exec(query, username, apiKey, enabled, id)
+	_, err := r.db.Exec(query, username, apiKey, enabled, role, id)
 	return err
+}
+
+// CountEnabledAdmins returns how many enabled users have the ADMIN role (a NULL or empty role counts as ADMIN).
+func (r *UserRepository) CountEnabledAdmins() (int, error) {
+	query := `
+        SELECT COUNT(*) FROM users
+        WHERE enabled = ` + placeholder(1) + ` AND (role = ` + placeholder(2) + ` OR role IS NULL OR role = '')
+    `
+	var n int
+	if err := r.db.QueryRow(query, true, domain.RoleAdmin).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
 }

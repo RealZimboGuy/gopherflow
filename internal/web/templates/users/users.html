@@ -36,6 +36,9 @@
         </header>
 
         <main class="p-6 flex-grow">
+            {{- if .Error }}
+            <div id="formError" class="mb-4 p-3 rounded bg-red-100 text-red-700">{{ .Error }}</div>
+            {{- end }}
             <section class="bg-white rounded shadow-md p-6">
                 <table class="min-w-full bg-white border border-gray-200">
                     <thead class="bg-sky-50 border-b border-gray-200">
@@ -44,6 +47,7 @@
                         <th class="text-left px-4 py-2 text-gray-600 font-medium">Username</th>
                         <th class="text-left px-4 py-2 text-gray-600 font-medium">API Key</th>
                         <th class="text-left px-4 py-2 text-gray-600 font-medium">Created</th>
+                        <th class="text-left px-4 py-2 text-gray-600 font-medium">Role</th>
                         <th class="text-left px-4 py-2 text-gray-600 font-medium">Enabled</th>
                         <th class="text-left px-4 py-2 text-gray-600 font-medium">Session</th>
                         <th class="text-right px-4 py-2 text-gray-600 font-medium">Actions</th>
@@ -56,6 +60,7 @@
                         <td class="px-4 py-2">{{ .Username }}</td>
                         <td class="px-4 py-2">{{ if .ApiKey }}{{ .ApiKey }}{{ else }}-{{ end }}</td>
                         <td class="px-4 py-2">{{ if .Created }}{{ .Created }}{{ else }}-{{ end }}</td>
+                        <td class="px-4 py-2">{{ .Role }}</td>
                         <td class="px-4 py-2">{{ if .Enabled }}{{ .Enabled }}{{ else }}-{{ end }}</td>
                         <td class="px-4 py-2">{{ if .SessionID }}{{ .SessionID }}{{ else }}-{{ end }}</td>
                         <td class="px-4 py-2 text-right">
@@ -73,7 +78,7 @@
                     </tr>
                     {{- else }}
                     <tr class="border-b">
-                        <td colspan="7" class="px-4 py-2 text-center text-gray-500">No users found</td>
+                        <td colspan="8" class="px-4 py-2 text-center text-gray-500">No users found</td>
                     </tr>
                     {{- end }}
                     </tbody>

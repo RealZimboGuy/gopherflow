@@ -52,6 +52,7 @@ func TestCreateUserSubmitHandler(t *testing.T) {
 			"password": {"s3cret"},
 			"apiKey":   {"key-weblogin"},
 			"enabled":  {"on"},
+			"role":     {"ADMIN"},
 		})
 		w := httptest.NewRecorder()
 
@@ -76,6 +77,7 @@ func TestCreateUserSubmitHandler(t *testing.T) {
 		req := postForm(t, "/users/create", url.Values{
 			"username": {"admin"},
 			"password": {"pw"},
+			"role":     {"ADMIN"},
 		})
 		w := httptest.NewRecorder()
 
@@ -174,6 +176,7 @@ func TestEditUserSubmitHandler(t *testing.T) {
 			"username": {"afterrename"},
 			"apiKey":   {"new-key"},
 			"enabled":  {"on"},
+			"role":     {"ADMIN"},
 		})
 		req.SetPathValue("id", strconv.FormatInt(id, 10))
 		w := httptest.NewRecorder()

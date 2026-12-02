@@ -90,5 +90,6 @@ type UserRepo interface {
 	FindByUsername(username string) (*domain.User, error)
 	UpdateSession(userID int64, sessionID string, expiry time.Time) error
 	ClearSessionBySessionID(sessionID string) error
-	UpdateUser(id int64, username string, apiKey sql.NullString, enabled sql.NullBool) error
+	UpdateUser(id int64, username string, apiKey sql.NullString, enabled sql.NullBool, role string) error
+	CountEnabledAdmins() (int, error)
 }

@@ -1,8 +1,10 @@
 package web
 
 import (
+	"context"
 	"database/sql"
 	"io/fs"
+	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
@@ -147,4 +149,9 @@ func (w *webTestWorkflow) GetAllStates() []models.WorkflowState {
 		{Name: "Review", StateType: models.StateNormal},
 		{Name: "Finish", StateType: models.StateEnd},
 	}
+}
+
+// withRole returns req carrying the given role in its context, as RequireAuth would set it.
+func withRole(req *http.Request, role string) *http.Request {
+	return req.WithContext(context.WithValue(req.Context(), core.CtxKeyUserRole, role))
 }

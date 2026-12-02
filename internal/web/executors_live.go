@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/RealZimboGuy/gopherflow/internal/controllers"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
 )
 
@@ -24,7 +25,8 @@ func (wc *WebController) executorsHandler(w http.ResponseWriter, r *http.Request
 	data := struct {
 		Title       string
 		CurrentPath string
-	}{Title: "Executors", CurrentPath: r.URL.Path}
+		IsAdmin     bool
+	}{Title: "Executors", CurrentPath: r.URL.Path, IsAdmin: controllers.IsAdmin(r)}
 	tmpl, err := template.New("").Funcs(template.FuncMap{"hasPrefix": hasPrefix}).ParseFS(
 		templatesFS,
 		"templates/fragments/header.html",

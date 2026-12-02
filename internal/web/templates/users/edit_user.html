@@ -36,6 +36,9 @@
         </header>
 
         <main class="p-6 flex-grow">
+            {{- if .Error }}
+            <div id="formError" class="mb-4 p-3 rounded bg-red-100 text-red-700">{{ .Error }}</div>
+            {{- end }}
             <section class="bg-white rounded shadow-md p-6">
                 <form method="POST" action="/users/{{ .User.ID }}/edit">
                     <div class="mb-4">
@@ -47,6 +50,14 @@
                         <label for="apiKey" class="block text-gray-700 mb-2">API Key</label>
                         <input type="text" id="apiKey" name="apiKey" value="{{ if .User.ApiKey }}{{ .User.ApiKey }}{{ end }}"
                             class="w-full bg-white border border-gray-300 rounded px-3 py-2 text-gray-800">
+                    </div>
+                    <div class="mb-4">
+                        <label for="role" class="block text-gray-700 mb-2">Role</label>
+                        <select id="role" name="role" required
+                            class="w-full bg-white border border-gray-300 rounded px-3 py-2 text-gray-800">
+                            <option value="READ_ONLY" {{if eq .User.Role "READ_ONLY"}}selected{{end}}>Read only</option>
+                            <option value="ADMIN" {{if eq .User.Role "ADMIN"}}selected{{end}}>Admin</option>
+                        </select>
                     </div>
                     <div class="mb-6">
                         <label class="flex items-center">

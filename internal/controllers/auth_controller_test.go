@@ -22,7 +22,8 @@ type MockUserRepo struct {
 	FindByUsernameFunc          func(username string) (*domain.User, error)
 	UpdateSessionFunc           func(userID int64, sessionID string, expiry time.Time) error
 	ClearSessionBySessionIDFunc func(sessionID string) error
-	UpdateUserFunc              func(id int64, username string, apiKey sql.NullString, enabled sql.NullBool) error
+	UpdateUserFunc              func(id int64, username string, apiKey sql.NullString, enabled sql.NullBool, role string) error
+	CountEnabledAdminsFunc      func() (int, error)
 }
 
 func (m *MockUserRepo) FindBySessionID(sessionID string, now time.Time) (*domain.User, error) {
@@ -79,11 +80,17 @@ func (m *MockUserRepo) ClearSessionBySessionID(sessionID string) error {
 	}
 	return nil
 }
-func (m *MockUserRepo) UpdateUser(id int64, username string, apiKey sql.NullString, enabled sql.NullBool) error {
+func (m *MockUserRepo) UpdateUser(id int64, username string, apiKey sql.NullString, enabled sql.NullBool, role string) error {
 	if m.UpdateUserFunc != nil {
-		return m.UpdateUserFunc(id, username, apiKey, enabled)
+		return m.UpdateUserFunc(id, username, apiKey, enabled, role)
 	}
 	return nil
+}
+func (m *MockUserRepo) CountEnabledAdmins() (int, error) {
+	if m.CountEnabledAdminsFunc != nil {
+		return m.CountEnabledAdminsFunc()
+	}
+	return 1, nil
 }
 
 func TestAuthController_RequireAuth_LoginPath(t *testing.T) {

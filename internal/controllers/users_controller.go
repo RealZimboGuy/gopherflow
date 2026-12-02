@@ -28,11 +28,14 @@ func NewUsersController(userRepo engine.UserRepo) *UsersController {
 }
 
 // RegisterRoutes wires up the HTTP routes for this controller
-func (c *UsersController) RegisterRoutes() {
-	http.HandleFunc("GET /api/users", c.RequireAuth(c.handleGetUsers))
-	http.HandleFunc("POST /api/users", c.RequireAuth(c.handleCreateUser))
-	http.HandleFunc("GET /api/users/{id}", c.RequireAuth(c.handleGetUserById))
-	http.HandleFunc("DELETE /api/users/{id}", c.RequireAuth(c.handleDeleteUser))
+func (c *UsersController) RegisterRoutes() { c.Routes(http.DefaultServeMux) }
+
+// Routes registers this controller\'s routes on mux.
+func (c *UsersController) Routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/users", c.RequireAdmin(c.handleGetUsers))
+	mux.HandleFunc("POST /api/users", c.RequireAdmin(c.handleCreateUser))
+	mux.HandleFunc("GET /api/users/{id}", c.RequireAdmin(c.handleGetUserById))
+	mux.HandleFunc("DELETE /api/users/{id}", c.RequireAdmin(c.handleDeleteUser))
 }
 
 // handleGetUsers returns all users
@@ -63,7 +66,12 @@ type createUserRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
 	Enabled  *bool  `json:"enabled,omitempty"`
+	// Role is ADMIN or READ_ONLY; omitted means ADMIN so existing API clients keep working.
+	Role string `json:"role,omitempty"`
 }
+
+// ErrLastAdmin is the message used when a change would leave no enabled admin.
+const ErrLastAdmin = "cannot remove the last enabled admin"
 
 // handleCreateUser creates a new user with a bcrypt-hashed password.
 func (c *UsersController) handleCreateUser(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +97,17 @@ func (c *UsersController) handleCreateUser(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	role := req.Role
+	if role == "" {
+		role = domain.RoleAdmin
+	}
+	if !domain.ValidRole(role) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "role must be ADMIN or READ_ONLY"})
+		return
+	}
+
 	hashed, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
 		slog.Error("Failed to hash password", "error", err)
@@ -107,6 +126,7 @@ func (c *UsersController) handleCreateUser(w http.ResponseWriter, r *http.Reques
 		Username: req.Username,
 		Password: string(hashed),
 		Enabled:  sql.NullBool{Bool: enabled, Valid: true},
+		Role:     role,
 	}
 
 	id, err := c.UserRepo.Save(&user)
@@ -179,6 +199,32 @@ func (c *UsersController) handleDeleteUser(w http.ResponseWriter, r *http.Reques
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Invalid user ID"})
 		return
+	}
+
+	// Refuse to delete the last enabled admin
+	target, err := c.UserRepo.FindById(id)
+	if err != nil {
+		slog.Error("Failed to get user", "error", err)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": "Failed to delete user"})
+		return
+	}
+	if target != nil && target.EffectiveRole() == domain.RoleAdmin && target.Enabled.Valid && target.Enabled.Bool {
+		n, err := c.UserRepo.CountEnabledAdmins()
+		if err != nil {
+			slog.Error("Failed to count admins", "error", err)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]string{"error": "Failed to delete user"})
+			return
+		}
+		if n <= 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]string{"error": ErrLastAdmin})
+			return
+		}
 	}
 
 	// Delete user by ID

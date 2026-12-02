@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"testing"
 	"time"
+
+	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
 )
 
 func TestUserSaveAndFindByUsername(t *testing.T) {
@@ -249,7 +251,7 @@ func TestUserUpdateUser(t *testing.T) {
 
 	err = repo.UpdateUser(id, "grace-renamed",
 		sql.NullString{String: "new-key", Valid: true},
-		sql.NullBool{Bool: false, Valid: true})
+		sql.NullBool{Bool: false, Valid: true}, domain.RoleReadOnly)
 	if err != nil {
 		t.Fatalf("UpdateUser: %v", err)
 	}
@@ -269,6 +271,9 @@ func TestUserUpdateUser(t *testing.T) {
 	}
 	if got.Enabled.Valid && got.Enabled.Bool {
 		t.Error("user should be disabled after the update")
+	}
+	if got.Role != domain.RoleReadOnly {
+		t.Errorf("role = %q, want %q", got.Role, domain.RoleReadOnly)
 	}
 }
 
@@ -309,5 +314,121 @@ func TestUserSaveDuplicateUsernameFails(t *testing.T) {
 	}
 	if _, err := repo.Save(newUser("ivan")); err == nil {
 		t.Error("saving a duplicate username succeeded; the unique constraint is not enforced")
+	}
+}
+
+func TestUserRoleRoundTrips(t *testing.T) {
+	repo, _ := newUserRepo(t)
+
+	ro := newUser("reader")
+	ro.Role = domain.RoleReadOnly
+	roID, err := repo.Save(ro)
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	adm := newUser("boss")
+	adm.Role = domain.RoleAdmin
+	admID, err := repo.Save(adm)
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	byName, _ := repo.FindByUsername("reader")
+	byID, _ := repo.FindById(roID)
+	byKey, _ := repo.FindByApiKey(ro.ApiKey.String)
+	for name, got := range map[string]*domain.User{"FindByUsername": byName, "FindById": byID, "FindByApiKey": byKey} {
+		if got == nil || got.Role != domain.RoleReadOnly {
+			t.Errorf("%s: got %+v, want role %s", name, got, domain.RoleReadOnly)
+		}
+	}
+	if got, _ := repo.FindById(admID); got == nil || got.Role != domain.RoleAdmin {
+		t.Errorf("admin role = %+v", got)
+	}
+
+	all, err := repo.FindAll()
+	if err != nil {
+		t.Fatalf("FindAll: %v", err)
+	}
+	roles := map[string]string{}
+	for _, u := range *all {
+		roles[u.Username] = u.Role
+	}
+	if roles["reader"] != domain.RoleReadOnly || roles["boss"] != domain.RoleAdmin || roles["admin"] != domain.RoleAdmin {
+		t.Errorf("FindAll roles = %v", roles)
+	}
+
+	if err := repo.UpdateUser(roID, "reader", ro.ApiKey, sql.NullBool{Bool: true, Valid: true}, domain.RoleAdmin); err != nil {
+		t.Fatalf("UpdateUser: %v", err)
+	}
+	if got, _ := repo.FindById(roID); got.Role != domain.RoleAdmin {
+		t.Errorf("role after UpdateUser = %q, want ADMIN", got.Role)
+	}
+}
+
+func TestUserSaveWithoutRoleIsAdmin(t *testing.T) {
+	repo, _ := newUserRepo(t)
+	u := newUser("norole")
+	u.Role = ""
+	id, err := repo.Save(u)
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	got, _ := repo.FindById(id)
+	if got == nil || got.Role != domain.RoleAdmin {
+		t.Errorf("role = %+v, want ADMIN", got)
+	}
+}
+
+func TestUserRowInsertedWithoutRoleColumnReadsAsAdmin(t *testing.T) {
+	repo, _ := newUserRepo(t)
+	if _, err := repo.db.Exec(`INSERT INTO users (username, password, enabled) VALUES ('raw', 'x', 1)`); err != nil {
+		t.Fatalf("raw insert: %v", err)
+	}
+	got, err := repo.FindByUsername("raw")
+	if err != nil || got == nil {
+		t.Fatalf("FindByUsername: %v %v", got, err)
+	}
+	if got.Role != domain.RoleAdmin {
+		t.Errorf("role = %q, want ADMIN", got.Role)
+	}
+	// a NULL role (possible on a hand-edited database) is also treated as admin
+	if _, err := repo.db.Exec(`UPDATE users SET role = NULL WHERE username = 'raw'`); err == nil {
+		got, _ = repo.FindByUsername("raw")
+		if got.Role != domain.RoleAdmin {
+			t.Errorf("NULL role read as %q, want ADMIN", got.Role)
+		}
+	}
+}
+
+func TestUserCountEnabledAdmins(t *testing.T) {
+	repo, _ := newUserRepo(t)
+	count := func() int {
+		n, err := repo.CountEnabledAdmins()
+		if err != nil {
+			t.Fatalf("CountEnabledAdmins: %v", err)
+		}
+		return n
+	}
+	if n := count(); n != 1 { // the seeded admin
+		t.Fatalf("seeded count = %d, want 1", n)
+	}
+	ro := newUser("ro")
+	ro.Role = domain.RoleReadOnly
+	repo.Save(ro)
+	if n := count(); n != 1 {
+		t.Errorf("read-only user counted: %d", n)
+	}
+	off := newUser("off")
+	off.Role = domain.RoleAdmin
+	off.Enabled = sql.NullBool{Bool: false, Valid: true}
+	repo.Save(off)
+	if n := count(); n != 1 {
+		t.Errorf("disabled admin counted: %d", n)
+	}
+	on := newUser("on")
+	on.Role = domain.RoleAdmin
+	repo.Save(on)
+	if n := count(); n != 2 {
+		t.Errorf("count = %d, want 2", n)
 	}
 }

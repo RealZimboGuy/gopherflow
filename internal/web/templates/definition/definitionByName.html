@@ -37,10 +37,12 @@
             <p class="text-gray-600">{{ .Description }}</p>
             {{- end }}
         </div>
+        {{- if .IsAdmin }}
         <div class="shrink-0">
             <a href="/definitions/{{ .WorkflowDefinition.Name }}/create"
                class="inline-block bg-cyan-600 text-white px-4 py-2 rounded hover:bg-white hover:text-cyan-600 border border-cyan-600 transition-colors">Create Workflow</a>
         </div>
+        {{- end }}
     </header>
 
     <main class="p-6 flex-grow">

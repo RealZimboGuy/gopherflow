@@ -35,6 +35,7 @@ func (tw *testWeb) archiveWorkflow(t *testing.T, id int64) {
 func (tw *testWeb) getDetails(id int64) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, "/details/"+strconv.FormatInt(id, 10), nil)
 	req.SetPathValue("id", strconv.FormatInt(id, 10))
+	req = withRole(req, domain.RoleAdmin)
 	w := httptest.NewRecorder()
 	tw.Ctrl.workflowDetailsHandler(w, req)
 	return w
@@ -184,6 +185,7 @@ func postRestore(tw *testWeb, id int64, htmx bool) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/details/"+strconv.FormatInt(id, 10)+"/restore", nil)
 	req.SetPathValue("id", strconv.FormatInt(id, 10))
 	req = req.WithContext(context.WithValue(req.Context(), core.CtxKeyUsername, "alice"))
+	req = withRole(req, domain.RoleAdmin)
 	if htmx {
 		req.Header.Set("HX-Request", "true")
 	}

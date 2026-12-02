@@ -50,10 +50,12 @@
         {{- if .Archived }}
         <div class="mb-4 p-4 rounded bg-amber-100 text-amber-800 flex items-center justify-between">
             <span>Archived on {{ .ArchivedOn }} &mdash; read only</span>
+            {{- if .IsAdmin }}
             <form id="restoreForm" method="post" action="/details/{{ .Workflow.ID }}/restore"
                   onsubmit="return confirm('Restore this workflow to the active tables?');">
                 <button type="submit" class="bg-cyan-600 text-white px-4 py-2 rounded hover:bg-cyan-700">Restore to active</button>
             </form>
+            {{- end }}
         </div>
         {{- end }}
         <div class="pb-6">
@@ -125,7 +127,7 @@
         </div>
         <div class="grid grid-cols-[0.4fr_0.6fr] gap-2">
             <div class="space-y-2">
-                {{- if not .Archived }}
+                {{- if and .IsAdmin (not .Archived) }}
                 <section class="bg-white rounded shadow-md p-6">
                     <h2 class="text-lg font-semibold mb-2">Update State</h2>
                     <form id="updateStateForm" class="space-y-3">
@@ -184,11 +186,11 @@
                     <div class="border-b border-gray-200 mb-4 flex gap-4">
                         <button id="tab-btn-actions" class="px-3 py-2 text-sm font-medium border-b-2 border-cyan-600 text-cyan-600" onclick="wfShowTab('actions')">Actions</button>
                         <button id="tab-btn-statevars" class="px-3 py-2 text-sm font-medium text-gray-600 hover:text-cyan-600" onclick="wfShowTab('statevars')">StateVars</button>
-                        {{- if not .Archived }}
+                        {{- if and .IsAdmin (not .Archived) }}
                         <button id="tab-btn-updatevar" class="px-3 py-2 text-sm font-medium text-gray-600 hover:text-cyan-600" onclick="wfShowTab('updatevar')">Update State Var</button>
                         {{- end }}
                     </div>
-                    {{- if not .Archived }}
+                    {{- if and .IsAdmin (not .Archived) }}
                     <div id="updateStateScriptMount"></div>
                     {{- end }}
 
@@ -244,7 +246,7 @@
                         {{- end }}
                     </div>
 
-                    {{- if not .Archived }}
+                    {{- if and .IsAdmin (not .Archived) }}
                     <div id="tab-updatevar" class="hidden">
                         <form id="updateVarForm" class="space-y-3">
                             <div>
@@ -292,7 +294,7 @@
                             }
                         }
                     </script>
-                    {{- if not .Archived }}
+                    {{- if and .IsAdmin (not .Archived) }}
                     <script>
                         (function(){
                             const form = document.getElementById('updateStateForm');
