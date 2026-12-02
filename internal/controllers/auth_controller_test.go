@@ -266,3 +266,29 @@ func TestAuthController_RequireAuth_Unauthorized(t *testing.T) {
 		t.Errorf("Expected unauthorized 401, got %d", w.Code)
 	}
 }
+
+// An unauthenticated htmx request is told to navigate the whole window to the login page, not redirected
+// (htmx would swap the login page into the fragment). A plain browser request still gets the redirect.
+func TestAuthController_RequireAuth_HtmxSessionExpired(t *testing.T) {
+	ac := NewBaseController(&MockUserRepo{})
+	called := false
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true })
+
+	req := httptest.NewRequest("GET", "/executors/live", nil)
+	req.Header.Set("HX-Request", "true")
+	w := httptest.NewRecorder()
+	ac.RequireAuth(next).ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized || w.Header().Get("HX-Redirect") != "/login" || w.Header().Get("Location") != "" {
+		t.Errorf("htmx: status %d, HX-Redirect %q, Location %q; want 401, /login, none",
+			w.Code, w.Header().Get("HX-Redirect"), w.Header().Get("Location"))
+	}
+
+	w = httptest.NewRecorder()
+	ac.RequireAuth(next).ServeHTTP(w, httptest.NewRequest("GET", "/executors", nil))
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login" || w.Header().Get("HX-Redirect") != "" {
+		t.Errorf("browser: status %d, Location %q; want 303 to /login", w.Code, w.Header().Get("Location"))
+	}
+	if called {
+		t.Error("the protected handler must not run without a session")
+	}
+}

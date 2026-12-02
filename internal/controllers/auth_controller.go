@@ -46,6 +46,14 @@ func (wc *AuthController) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
+		// An htmx request (a polling fragment, a search, a tab) must not follow a redirect: htmx would swap the
+		// login page into the fragment's target and leave the rest of the page in place. HX-Redirect makes htmx
+		// navigate the whole window to the login page instead.
+		if r.Header.Get("HX-Request") == "true" {
+			w.Header().Set("HX-Redirect", "/login")
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
 		// Otherwise redirect to login for browser flows
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 	}
