@@ -171,7 +171,8 @@ does not know the type.
 
 Search filters by ID, external ID or business key, status, workflow type,
 state and executor group. The State filter lists the states of the selected
-workflow type, so it is enabled once a type is chosen.
+workflow type, so it is enabled once a type is chosen. The Status, Workflow
+type, State and limit filters are type-to-search dropdowns.
 
 Tick **Search archived** to search the archive instead of the live workflows
 (see below). Archived results are marked "Archived" and open a read-only details
