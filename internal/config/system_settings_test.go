@@ -28,6 +28,7 @@ func TestGetSystemSettingStringDefaults(t *testing.T) {
 		{DATABASE_SQLLITE_FILE_NAME, "./gflow.db"},
 		{ENGINE_STATS_RETENTION_DAYS, "7"},
 		{ENGINE_STATS_FLUSH_INTERVAL, "60s"},
+		{MAINTENANCE_ENABLED, "true"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.key, func(t *testing.T) {

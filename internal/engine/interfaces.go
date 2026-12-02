@@ -60,6 +60,18 @@ type ExecutorStatsRepo interface {
 	DeleteOlderThan(cutoff time.Time) (int64, error)
 }
 
+// ArchiveRepo defines the interface for workflow archiving, matching repository.ArchiveRepository.
+type ArchiveRepo interface {
+	ArchiveBatch(executorGroup string, cutoff time.Time, batchSize int) (int, error)
+	DeleteArchivedBatch(executorGroup string, cutoff time.Time, batchSize int) (int, error)
+	TrimActions(executorGroup string, maxActions int, maxWorkflows int) (int64, error)
+	FindArchivedByID(id int64) (*domain.Workflow, error)
+	FindArchivedActions(workflowID int64) (*[]domain.WorkflowAction, error)
+	FindArchivedChildren(parentID int64) (*[]domain.Workflow, error)
+	LowestLiveID(workflowType, externalID string) (int64, bool, error)
+	Restore(id int64, username string) error
+}
+
 // DefinitionRepo defines the interface for workflow definition persistence.
 type DefinitionRepo interface {
 	FindAll() (*[]domain.WorkflowDefinition, error)

@@ -15,6 +15,7 @@ import (
 	"github.com/RealZimboGuy/gopherflow/internal/config"
 	"github.com/RealZimboGuy/gopherflow/internal/controllers"
 	"github.com/RealZimboGuy/gopherflow/internal/engine"
+	"github.com/RealZimboGuy/gopherflow/internal/maintenance"
 	"github.com/RealZimboGuy/gopherflow/internal/migrations"
 	"github.com/RealZimboGuy/gopherflow/internal/repository"
 	"github.com/RealZimboGuy/gopherflow/internal/web"
@@ -36,6 +37,7 @@ type App struct {
 	DB               *sql.DB
 	Manager          *engine.WorkflowManager
 	WorkflowRegistry map[string]func() core.Workflow
+	clock            core.Clock
 	Repos            struct {
 		Workflows     *repository.WorkflowRepository
 		Actions       *repository.WorkflowActionRepository
@@ -43,6 +45,7 @@ type App struct {
 		ExecutorStats *repository.ExecutorStatsRepository
 		Definitions   *repository.WorkflowDefinitionRepository
 		Users         *repository.UserRepository
+		Archive       *repository.ArchiveRepository
 	}
 }
 type logHandler struct {
@@ -91,6 +94,19 @@ func SetupWithClock(registry map[string]func() core.Workflow, clock core.Clock) 
 	app.Repos.ExecutorStats = repository.NewExecutorStatsRepository(db, clock)
 	app.Repos.Definitions = repository.NewWorkflowDefinitionRepository(db, clock)
 	app.Repos.Users = repository.NewUserRepository(db, clock)
+	app.Repos.Archive = repository.NewArchiveRepository(db, clock)
+
+	// Copy the caller's registry so the built-in workflow is not added to their map,
+	// and a workflow the caller registered under the same name wins.
+	fullRegistry := make(map[string]func() core.Workflow, len(registry)+1)
+	for name, factory := range registry {
+		fullRegistry[name] = factory
+	}
+	if _, ok := fullRegistry[maintenance.WorkflowType]; !ok {
+		fullRegistry[maintenance.WorkflowType] = maintenance.NewFactory(
+			app.Repos.Archive, clock, config.GetSystemSettingString(config.ENGINE_EXECUTOR_GROUP))
+	}
+	app.clock = clock
 
 	// Workflows manager
 	app.Manager = engine.NewWorkflowManager(
@@ -99,9 +115,11 @@ func SetupWithClock(registry map[string]func() core.Workflow, clock core.Clock) 
 		app.Repos.Executors,
 		app.Repos.ExecutorStats,
 		app.Repos.Definitions,
-		&registry,
+		&fullRegistry,
 		clock,
 	)
+
+	app.Manager.ArchiveRepo = app.Repos.Archive
 
 	controllers.NewWorkflowsController(app.Repos.Workflows, app.Repos.Actions, app.Manager, app.Repos.Users).RegisterRoutes()
 	controllers.NewActionsController(app.Repos.Workflows, app.Repos.Actions, app.Repos.Users).RegisterRoutes()
@@ -115,6 +133,11 @@ func SetupWithClock(registry map[string]func() core.Workflow, clock core.Clock) 
 
 // Run starts the workflow engine and HTTP server.
 func (a *App) Run(ctx context.Context) error {
+	if err := maintenance.EnsureInstance(a.Repos.Workflows, a.Repos.Archive, a.clock,
+		config.GetSystemSettingString(config.ENGINE_EXECUTOR_GROUP)); err != nil {
+		slog.Error("Could not ensure the maintenance workflow exists", "error", err)
+	}
+
 	// start engine in background
 	dur, _ := time.ParseDuration(config.GetSystemSettingString(config.ENGINE_CHECK_DB_INTERVAL))
 	go a.Manager.StartEngine(ctx, dur)

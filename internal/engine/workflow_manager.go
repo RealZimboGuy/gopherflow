@@ -27,6 +27,7 @@ type WorkflowManager struct {
 	executorRepo       ExecutorRepo
 	statsRepo          ExecutorStatsRepo
 	DefinitionRepo     DefinitionRepo
+	ArchiveRepo        ArchiveRepo
 	stats              *StatsCollector
 	executorID         int64
 	wakeup             chan struct{}

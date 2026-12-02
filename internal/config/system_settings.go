@@ -18,6 +18,7 @@ const ENGINE_EXECUTOR_SIZE = "GFLOW_ENGINE_EXECUTOR_SIZE"   //number of workers 
 const WEB_SESSION_EXPIRY_HOURS = "GFLOW_WEB_SESSION_EXPIRY_HOURS"
 const ENGINE_STATS_RETENTION_DAYS = "GFLOW_ENGINE_STATS_RETENTION_DAYS" //days of executor_stats rows to keep
 const ENGINE_STATS_FLUSH_INTERVAL = "GFLOW_ENGINE_STATS_FLUSH_INTERVAL" //how often each executor writes an executor_stats row
+const MAINTENANCE_ENABLED = "GFLOW_MAINTENANCE_ENABLED"                 //run the built-in maintenance (archive) workflow, default true
 
 const DATABASE_TYPE_POSTGRES = "POSTGRES"
 const DATABASE_TYPE_MYSQL = "MYSQL"
@@ -71,6 +72,9 @@ func GetSystemSettingString(settingKey string) string {
 	}
 	if settingKey == ENGINE_STATS_FLUSH_INTERVAL {
 		return "60s"
+	}
+	if settingKey == MAINTENANCE_ENABLED {
+		return "true"
 	}
 	if settingKey == DATABASE_SQLLITE_FILE_NAME {
 		return "./gflow.db"
