@@ -229,3 +229,116 @@ func TestTrimActionsKeepsNewest(t *testing.T) {
 		t.Fatalf("small workflow actions = %d", c)
 	}
 }
+
+func TestMoveToArchiveSkipsRevivedWorkflow(t *testing.T) {
+	r, db, clock := newArchiveRepo(t)
+	now := clock.Now()
+	a := insertWF(t, db, "FINISHED", "default", now.Add(-40*day), 0)
+	b := insertWF(t, db, "FINISHED", "default", now.Add(-40*day), 0)
+	insertActions(t, db, a, 2)
+	insertActions(t, db, b, 2)
+	if _, err := db.Exec(`UPDATE workflow SET status = 'IN_PROGRESS' WHERE id = ?`, b); err != nil {
+		t.Fatal(err)
+	}
+	n, err := r.moveToArchive([]int64{a, b}, now.Add(-30*day))
+	if err != nil || n != 1 {
+		t.Fatalf("moveToArchive = %d, %v; want 1", n, err)
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow WHERE id = ?`, b); c != 1 {
+		t.Fatal("revived workflow not live")
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow_actions WHERE workflow_id = ?`, b); c != 2 {
+		t.Fatal("revived workflow actions missing")
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow_archive WHERE id = ?`, b); c != 0 {
+		t.Fatal("revived workflow archived")
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow_actions_archive WHERE workflow_id = ?`, b); c != 0 {
+		t.Fatal("revived workflow actions archived")
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow_archive WHERE id = ?`, a); c != 1 {
+		t.Fatal("other workflow not archived")
+	}
+}
+
+func dumpRows(t *testing.T, db *sql.DB, query string, args ...interface{}) string {
+	t.Helper()
+	rows, err := db.Query(query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	cols, _ := rows.Columns()
+	var out string
+	for rows.Next() {
+		vals := make([]interface{}, len(cols))
+		ptrs := make([]interface{}, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			t.Fatal(err)
+		}
+		out += fmt.Sprintf("%v\n", vals)
+	}
+	return out
+}
+
+func TestArchiveBatchPreservesColumns(t *testing.T) {
+	r, db, clock := newArchiveRepo(t)
+	now := clock.Now()
+	parent := insertWF(t, db, "FINISHED", "default", now.Add(-50*day), 0)
+	res, err := db.Exec(`INSERT INTO workflow (status, execution_count, retry_count, created, modified, next_activation, started, executor_id, executor_group, workflow_type, external_id, business_key, state, state_vars, parent_workflow_id)
+		VALUES ('ERROR', 7, 3, ?, ?, ?, ?, 9, 'default', 'MyType', 'ext-1', 'bk-1', 'Boom', '{"a":1}', ?)`,
+		formatDateInDatabase(now.Add(-60*day)), formatDateInDatabase(now.Add(-40*day)),
+		formatDateInDatabase(now.Add(-39*day)), formatDateInDatabase(now.Add(-59*day)), parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	for i := 0; i < 2; i++ {
+		if _, err := db.Exec(`INSERT INTO workflow_actions (workflow_id, execution_count, executor_id, retry_count, type, name, text, date_time) VALUES (?, ?, 4, 2, 'ERROR', ?, 'some text', ?)`,
+			id, i+1, fmt.Sprintf("act%d", i), formatDateInDatabase(now.Add(-40*day))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const wfq = `SELECT id, status, execution_count, retry_count, created, modified, next_activation, started, executor_id, executor_group, workflow_type, external_id, business_key, state, state_vars, parent_workflow_id FROM %s WHERE id = ?`
+	const acq = `SELECT id, workflow_id, execution_count, executor_id, retry_count, type, name, text, date_time FROM %s WHERE workflow_id = ? ORDER BY id`
+	wfBefore := dumpRows(t, db, fmt.Sprintf(wfq, "workflow"), id)
+	acBefore := dumpRows(t, db, fmt.Sprintf(acq, "workflow_actions"), id)
+
+	// the parent is blocked by the live child; only the child moves.
+	if n, err := r.ArchiveBatch("default", now.Add(-30*day), 1); err != nil || n != 1 {
+		t.Fatalf("ArchiveBatch = %d, %v", n, err)
+	}
+	if got := dumpRows(t, db, fmt.Sprintf(wfq, "workflow_archive"), id); got != wfBefore || got == "" {
+		t.Fatalf("workflow columns differ:\nbefore %safter %s", wfBefore, got)
+	}
+	if got := dumpRows(t, db, fmt.Sprintf(acq, "workflow_actions_archive"), id); got != acBefore || got == "" {
+		t.Fatalf("action columns differ:\nbefore %safter %s", acBefore, got)
+	}
+}
+
+func TestArchiveBatchRollsBackOnFailure(t *testing.T) {
+	r, db, clock := newArchiveRepo(t)
+	now := clock.Now()
+	id := insertWF(t, db, "FINISHED", "default", now.Add(-40*day), 0)
+	insertActions(t, db, id, 3)
+	if _, err := db.Exec(`INSERT INTO workflow_archive (id, status, executor_group, archived) VALUES (?, 'FINISHED', 'default', ?)`,
+		id, formatDateInDatabase(now)); err != nil {
+		t.Fatal(err)
+	}
+	n, err := r.ArchiveBatch("default", now.Add(-30*day), 10)
+	if err == nil || n != 0 {
+		t.Fatalf("ArchiveBatch = %d, %v; want error and 0", n, err)
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow WHERE id = ?`, id); c != 1 {
+		t.Fatal("workflow not live after rollback")
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow_actions WHERE workflow_id = ?`, id); c != 3 {
+		t.Fatal("actions not live after rollback")
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow_actions_archive`); c != 0 {
+		t.Fatal("actions leaked into archive")
+	}
+}

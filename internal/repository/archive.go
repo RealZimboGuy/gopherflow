@@ -2,6 +2,7 @@ package repository
 
 import (
 	"database/sql"
+	"fmt"
 	"strings"
 	"time"
 
@@ -48,10 +49,51 @@ func scanIDs(rows *sql.Rows) ([]int64, error) {
 	return ids, rows.Err()
 }
 
+// maxBatch caps batch sizes so IN lists stay under SQLite's bind-parameter limit.
+const maxBatch = 500
+
+func clampBatch(n int) int {
+	if n > maxBatch {
+		return maxBatch
+	}
+	return n
+}
+
 // ArchiveBatch moves up to batchSize eligible workflows (and their actions) to the archive.
-// Returns workflows moved. The whole batch is one transaction.
+// Returns workflows moved. The move is one transaction.
 func (r *ArchiveRepository) ArchiveBatch(executorGroup string, cutoff time.Time, batchSize int) (int, error) {
 	if batchSize <= 0 {
+		return 0, nil
+	}
+	batchSize = clampBatch(batchSize)
+	atRest := atRestList()
+
+	// pick candidates: at rest, old enough, no live children, parent absent or at rest.
+	sel := `SELECT w.id FROM workflow w
+		WHERE w.status IN (` + atRest + `)
+		  AND ` + dateBeforePlaceholder("w.modified", 1) + `
+		  AND w.executor_group = ` + placeholder(2) + `
+		  AND NOT EXISTS (SELECT 1 FROM workflow c WHERE c.parent_workflow_id = w.id)
+		  AND (w.parent_workflow_id IS NULL OR NOT EXISTS
+		       (SELECT 1 FROM workflow p WHERE p.id = w.parent_workflow_id AND p.status NOT IN (` + atRest + `)))
+		ORDER BY w.id ASC
+		LIMIT ` + placeholder(3)
+	rows, err := r.db.Query(sel, formatDateInDatabase(cutoff), executorGroup, batchSize)
+	if err != nil {
+		return 0, err
+	}
+	ids, err := scanIDs(rows)
+	if err != nil {
+		return 0, err
+	}
+	return r.moveToArchive(ids, cutoff)
+}
+
+// moveToArchive moves the given workflows and their actions to the archive in one transaction.
+// Rows are first claimed with a row-locking no-op update that re-applies the status and cutoff
+// predicates, so a workflow revived since the ids were selected stays live. Returns workflows moved.
+func (r *ArchiveRepository) moveToArchive(ids []int64, cutoff time.Time) (int, error) {
+	if len(ids) == 0 {
 		return 0, nil
 	}
 	tx, err := r.db.Begin()
@@ -62,54 +104,38 @@ func (r *ArchiveRepository) ArchiveBatch(executorGroup string, cutoff time.Time,
 
 	cutoffStr := formatDateInDatabase(cutoff)
 	atRest := atRestList()
-
-	// 1. pick candidates: at rest, old enough, no live children, parent absent or at rest.
-	sel := `SELECT w.id FROM workflow w
-		WHERE w.status IN (` + atRest + `)
-		  AND ` + dateBeforePlaceholder("w.modified", 1) + `
-		  AND w.executor_group = ` + placeholder(2) + `
-		  AND NOT EXISTS (SELECT 1 FROM workflow c WHERE c.parent_workflow_id = w.id)
-		  AND (w.parent_workflow_id IS NULL OR NOT EXISTS
-		       (SELECT 1 FROM workflow p WHERE p.id = w.parent_workflow_id AND p.status NOT IN (` + atRest + `)))
-		ORDER BY w.id ASC
-		LIMIT ` + placeholder(3)
-	rows, err := tx.Query(sel, cutoffStr, executorGroup, batchSize)
-	if err != nil {
-		return 0, err
-	}
-	ids, err := scanIDs(rows)
-	if err != nil {
-		return 0, err
-	}
-	if len(ids) == 0 {
-		return 0, nil
+	predicate := func(n int) string {
+		return ` AND status IN (` + atRest + `) AND ` + dateBeforePlaceholder("modified", n)
 	}
 
-	// 2. copy to the archive, re-applying the predicates that matter for safety.
+	// 1. claim (lock) the candidates that still qualify.
 	in, idArgs := inClause(ids, 1)
-	ins := `INSERT INTO workflow_archive (` + workflowCols + `, archived)
-		SELECT ` + workflowCols + `, ` + nowFunc(r.clock) + ` FROM workflow
-		WHERE id IN (` + in + `) AND status IN (` + atRest + `) AND ` + dateBeforePlaceholder("modified", len(ids)+1)
-	if _, err := tx.Exec(ins, append(idArgs, cutoffStr)...); err != nil {
+	if _, err := tx.Exec(`UPDATE workflow SET status = status WHERE id IN (`+in+`)`+predicate(len(ids)+1),
+		append(idArgs, cutoffStr)...); err != nil {
 		return 0, err
 	}
 
-	// 3. find which ids actually made it into the archive.
+	// 2. which of them still qualify (RowsAffected is unreliable for no-op updates on MySQL).
 	in, idArgs = inClause(ids, 1)
-	rows, err = tx.Query(`SELECT id FROM workflow_archive WHERE id IN (`+in+`)`, idArgs...)
+	rows, err := tx.Query(`SELECT id FROM workflow WHERE id IN (`+in+`)`+predicate(len(ids)+1)+` ORDER BY id`,
+		append(idArgs, cutoffStr)...)
 	if err != nil {
 		return 0, err
 	}
-	moved, err := scanIDs(rows)
+	confirmed, err := scanIDs(rows)
 	if err != nil {
 		return 0, err
 	}
-	if len(moved) == 0 {
+	if len(confirmed) == 0 {
 		return 0, nil
 	}
 
-	// 4. move actions, then delete live rows for exactly those ids.
-	in, idArgs = inClause(moved, 1)
+	// 3. copy, then delete, for exactly the confirmed ids.
+	in, idArgs = inClause(confirmed, 1)
+	if _, err := tx.Exec(`INSERT INTO workflow_archive (`+workflowCols+`, archived)
+		SELECT `+workflowCols+`, `+nowFunc(r.clock)+` FROM workflow WHERE id IN (`+in+`)`, idArgs...); err != nil {
+		return 0, err
+	}
 	if _, err := tx.Exec(`INSERT INTO workflow_actions_archive (`+actionCols+`) SELECT `+actionCols+
 		` FROM workflow_actions WHERE workflow_id IN (`+in+`)`, idArgs...); err != nil {
 		return 0, err
@@ -117,13 +143,22 @@ func (r *ArchiveRepository) ArchiveBatch(executorGroup string, cutoff time.Time,
 	if _, err := tx.Exec(`DELETE FROM workflow_actions WHERE workflow_id IN (`+in+`)`, idArgs...); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(`DELETE FROM workflow WHERE id IN (`+in+`)`, idArgs...); err != nil {
+	res, err := tx.Exec(`DELETE FROM workflow WHERE id IN (`+in+`)`+predicate(len(confirmed)+1),
+		append(idArgs, cutoffStr)...)
+	if err != nil {
 		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if int(n) != len(confirmed) {
+		return 0, fmt.Errorf("archive: deleted %d workflows, expected %d", n, len(confirmed))
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	return len(moved), nil
+	return len(confirmed), nil
 }
 
 // DeleteArchivedBatch deletes up to batchSize archive workflows (and their archived actions) with archived < cutoff.
@@ -131,6 +166,7 @@ func (r *ArchiveRepository) DeleteArchivedBatch(executorGroup string, cutoff tim
 	if batchSize <= 0 {
 		return 0, nil
 	}
+	batchSize = clampBatch(batchSize)
 	tx, err := r.db.Begin()
 	if err != nil {
 		return 0, err
@@ -170,13 +206,7 @@ func (r *ArchiveRepository) TrimActions(executorGroup string, maxActions int, ma
 	if maxActions <= 0 || maxWorkflows <= 0 {
 		return 0, nil
 	}
-	tx, err := r.db.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-
-	rows, err := tx.Query(`SELECT a.workflow_id FROM workflow_actions a
+	rows, err := r.db.Query(`SELECT a.workflow_id FROM workflow_actions a
 		JOIN workflow w ON w.id = a.workflow_id
 		WHERE w.executor_group = `+placeholder(1)+`
 		GROUP BY a.workflow_id
@@ -193,29 +223,41 @@ func (r *ArchiveRepository) TrimActions(executorGroup string, maxActions int, ma
 
 	var total int64
 	for _, wfID := range wfIDs {
-		// id of the oldest action to keep = the maxActions-th newest.
-		var keepFrom int64
-		err := tx.QueryRow(`SELECT id FROM workflow_actions WHERE workflow_id = `+placeholder(1)+
-			` ORDER BY id DESC LIMIT 1 OFFSET `+placeholder(2), wfID, maxActions-1).Scan(&keepFrom)
-		if err == sql.ErrNoRows {
-			continue
-		}
+		n, err := r.trimWorkflow(wfID, maxActions)
 		if err != nil {
-			return 0, err
-		}
-		res, err := tx.Exec(`DELETE FROM workflow_actions WHERE workflow_id = `+placeholder(1)+
-			` AND id < `+placeholder(2), wfID, keepFrom)
-		if err != nil {
-			return 0, err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return 0, err
+			return total, err
 		}
 		total += n
 	}
-	if err := tx.Commit(); err != nil {
+	return total, nil
+}
+
+// trimWorkflow keeps the newest maxActions actions of one workflow, in its own transaction.
+func (r *ArchiveRepository) trimWorkflow(wfID int64, maxActions int) (int64, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
 		return 0, err
 	}
-	return total, nil
+	defer tx.Rollback()
+
+	// id of the oldest action to keep = the maxActions-th newest.
+	var keepFrom int64
+	err = tx.QueryRow(`SELECT id FROM workflow_actions WHERE workflow_id = `+placeholder(1)+
+		` ORDER BY id DESC LIMIT 1 OFFSET `+placeholder(2), wfID, maxActions-1).Scan(&keepFrom)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	res, err := tx.Exec(`DELETE FROM workflow_actions WHERE workflow_id = `+placeholder(1)+
+		` AND id < `+placeholder(2), wfID, keepFrom)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
 }
