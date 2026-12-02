@@ -122,8 +122,8 @@ in the named volume `gopherflow-postgres`.
 The Executors page shows one live card per running node, refreshed every 15
 seconds: busy workers out of capacity, queue depth, the workflows it is running
 right now (each links to its details), and a short graph of finished runs and
-errors. Nodes that have stopped are listed underneath with their lifetime
-totals. Each node writes one row to the `executor_stats` table per flush
+errors covering the last 60 minutes. Nodes that have stopped are collapsed
+into an expandable section underneath, with their lifetime totals. Each node writes one row to the `executor_stats` table per flush
 interval, and rows older than the retention period are deleted automatically.
 
 | Setting | Default | Meaning |
