@@ -3,6 +3,7 @@ package engine
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"regexp"
 	"runtime/debug"
 )
 
@@ -54,5 +55,19 @@ func engineVersion() string {
 	if version == "(devel)" {
 		return ""
 	}
-	return version
+	return shortenVersion(version)
+}
+
+// pseudoVersion matches Go pseudo-versions: vX.Y.Z-<ts>-<sha>,
+// vX.Y.Z-0.<ts>-<sha> and vX.Y.Z-pre.0.<ts>-<sha>, with optional +metadata.
+var pseudoVersion = regexp.MustCompile(`^(v\d+\.\d+\.\d+)-(?:[0-9A-Za-z.-]*\.)?\d{14}-([0-9a-f]{12})(?:\+[0-9A-Za-z.-]+)?$`)
+
+// shortenVersion turns a Go pseudo-version into vX.Y.Z-dev+<sha7> so it fits
+// on a node card; release and pre-release versions are returned unchanged.
+func shortenVersion(v string) string {
+	m := pseudoVersion.FindStringSubmatch(v)
+	if m == nil {
+		return v
+	}
+	return m[1] + "-dev+" + m[2][:7]
 }

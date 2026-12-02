@@ -113,7 +113,7 @@ func TestStatsSettingsDefaults(t *testing.T) {
 			t.Errorf("statsRetention() = %v, want 30 days", got)
 		}
 	})
-	for _, v := range []string{"garbage", "10ms"} {
+	for _, v := range []string{"garbage", "10ms", "61s", "5m"} {
 		t.Run("flush "+v, func(t *testing.T) {
 			t.Setenv(config.ENGINE_STATS_FLUSH_INTERVAL, v)
 			if got := statsFlushInterval(); got != 60*time.Second {
@@ -121,6 +121,12 @@ func TestStatsSettingsDefaults(t *testing.T) {
 			}
 		})
 	}
+	t.Run("flush 60s", func(t *testing.T) {
+		t.Setenv(config.ENGINE_STATS_FLUSH_INTERVAL, "1m")
+		if got := statsFlushInterval(); got != 60*time.Second {
+			t.Errorf("statsFlushInterval() = %v, want 60s", got)
+		}
+	})
 	t.Run("flush 2s", func(t *testing.T) {
 		t.Setenv(config.ENGINE_STATS_FLUSH_INTERVAL, "2s")
 		if got := statsFlushInterval(); got != 2*time.Second {
@@ -260,10 +266,10 @@ func TestBackgroundLoopsStopOnCancel(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := wm.startBackgroundLoops(ctx, 10*time.Millisecond, time.Second, time.Hour)
+	done := wm.startBackgroundLoops(ctx, 10*time.Millisecond, 20*time.Millisecond, time.Hour)
 
 	// Wait until both loops have done real work.
-	deadline := time.Now().Add(1800 * time.Millisecond)
+	deadline := time.Now().Add(5 * time.Second)
 	for len(heartbeats()) == 0 || statsRepo.calls() == 0 {
 		if time.Now().After(deadline) {
 			t.Fatalf("loops did not run: heartbeats=%d saves=%d", len(heartbeats()), statsRepo.calls())

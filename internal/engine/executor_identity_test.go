@@ -69,3 +69,20 @@ func TestRegisterExecutorWritesCapacity(t *testing.T) {
 		t.Errorf("QueueCapacity = %d, want 12", saved.QueueCapacity)
 	}
 }
+
+func TestShortenVersion(t *testing.T) {
+	tests := map[string]string{
+		"v1.9.1":                               "v1.9.1",
+		"v1.10.0-rc.1":                         "v1.10.0-rc.1",
+		"":                                     "",
+		"v1.9.2-0.20261202101500-abcdef123456": "v1.9.2-dev+abcdef1",
+		"v1.10.0-pre.0.20261202101500-0123456789ab":  "v1.10.0-dev+0123456",
+		"v0.0.0-20261202101500-abcdef123456":         "v0.0.0-dev+abcdef1",
+		"v1.9.2-0.20261202101500-abcdef123456+dirty": "v1.9.2-dev+abcdef1",
+	}
+	for in, want := range tests {
+		if got := shortenVersion(in); got != want {
+			t.Errorf("shortenVersion(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

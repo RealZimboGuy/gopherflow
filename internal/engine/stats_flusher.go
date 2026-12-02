@@ -24,10 +24,11 @@ var (
 )
 
 // statsFlushInterval is how often this node writes an executor_stats row.
-// Values that do not parse or are under a second fall back to 60s.
+// Values that do not parse or fall outside 1s..60s fall back to 60s: the
+// executors page charts per minute and expects at least one row a minute.
 func statsFlushInterval() time.Duration {
 	d, err := time.ParseDuration(config.GetSystemSettingString(config.ENGINE_STATS_FLUSH_INTERVAL))
-	if err != nil || d < time.Second {
+	if err != nil || d < time.Second || d > time.Minute {
 		return defaultStatsFlushInterval
 	}
 	return d
