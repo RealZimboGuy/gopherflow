@@ -15,8 +15,7 @@ import (
 
 const (
 	executorsLookback   = 48 * time.Hour
-	statsLookback       = 60 * time.Minute
-	statsLookbackMargin = time.Minute
+	statsLookbackMargin = time.Minute // a node may flush shortly after its last heartbeat
 	maxExecutingRows    = 200
 )
 
@@ -57,6 +56,7 @@ func (wc *WebController) executorsLiveHandler(w http.ResponseWriter, r *http.Req
 	}
 	in.Executors = execs
 
+	statsSince := statsWindowStart(now)
 	var statIDs, liveIDs, stoppedIDs []int64
 	for _, e := range execs {
 		if now.Sub(e.LastActive) < liveWindow {
@@ -64,13 +64,13 @@ func (wc *WebController) executorsLiveHandler(w http.ResponseWriter, r *http.Req
 		} else {
 			stoppedIDs = append(stoppedIDs, e.ID)
 		}
-		if !e.LastActive.Before(now.Add(-(statsLookback + statsLookbackMargin))) {
+		if !e.LastActive.Before(statsSince.Add(-statsLookbackMargin)) {
 			statIDs = append(statIDs, e.ID)
 		}
 	}
 
 	if len(statIDs) > 0 {
-		if in.Stats, err = wc.manager.ExecutorStatsSince(statIDs, now.Add(-statsLookback)); err != nil {
+		if in.Stats, err = wc.manager.ExecutorStatsSince(statIDs, statsSince); err != nil {
 			slog.Error("Failed to load executor stats", "error", err)
 			http.Error(w, "Failed to load executor stats", http.StatusInternalServerError)
 			return
@@ -122,7 +122,7 @@ func (wc *WebController) executorsLiveHandler(w http.ResponseWriter, r *http.Req
 type executorsLiveInput struct {
 	Now           time.Time
 	Executors     []*domain.Executor    // heartbeat within the last 48h
-	Stats         []domain.ExecutorStat // last 60 minutes, any executor
+	Stats         []domain.ExecutorStat // since statsWindowStart(Now), any executor
 	Executing     []domain.Workflow     // EXECUTING on live executors, longest in step first
 	RunTotals     map[int64]int64       // retained runs, newest stopped executors
 	OverdueCount  int                   // capped at overdueDisplayCap+1
@@ -220,7 +220,7 @@ func buildExecutorsLiveVM(in executorsLiveInput) executorsLiveVM {
 	// it stays empty until each node's next flush, but it still counts in the
 	// 5 and 15 minute totals.
 	nowMin := in.Now.Truncate(time.Minute)
-	curMin := nowMin.Add(-time.Minute)
+	windowStart := statsWindowStart(in.Now)
 	cluster := newSeries()
 	perNode := map[int64]*series{}
 	runs5 := map[int64]int{}
@@ -243,11 +243,10 @@ func buildExecutorsLiveVM(in executorsLiveInput) executorsLiveVM {
 		if s.Bucket.After(in.Now.Add(-peakBusySpan)) && s.BusyWorkers > peak[s.ExecutorID] {
 			peak[s.ExecutorID] = s.BusyWorkers
 		}
-		slot := int(curMin.Sub(s.Bucket.Truncate(time.Minute)) / time.Minute)
-		if slot < 0 || slot >= statSlots {
-			continue // the current minute, or older than the window
+		idx := int(s.Bucket.Truncate(time.Minute).Sub(windowStart) / time.Minute)
+		if idx < 0 || idx >= statSlots {
+			continue // older than the window, or the current minute
 		}
-		idx := statSlots - 1 - slot
 		cluster.add(idx, s.RunsFinished, s.Errors)
 		ns := perNode[s.ExecutorID]
 		if ns == nil {
@@ -337,6 +336,13 @@ func buildExecutorsLiveVM(in executorsLiveInput) executorsLiveVM {
 		})
 	}
 	return vm
+}
+
+// statsWindowStart is the start of the chart's first one-minute slot: the
+// window is the statSlots complete minutes before the current one. The handler
+// loads stats from here so the leftmost bar is always complete.
+func statsWindowStart(now time.Time) time.Time {
+	return now.Truncate(time.Minute).Add(-statSlots * time.Minute)
 }
 
 // newestIDs returns up to n of ids, highest (newest) first, without

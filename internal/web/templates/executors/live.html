@@ -92,7 +92,7 @@
 
             <div class="flex items-baseline justify-between mt-4">
                 <span class="text-slate-500 text-sm">Runs per minute · 60 min</span>
-                <span class="text-slate-800"><b>{{ .RunsPerMin }}</b>/min · <span class="{{ if .ErrorsHour }}text-red-500{{ else }}text-slate-500{{ end }}">{{ .ErrorsHour }} errors in 60 min</span></span>
+                <span class="text-slate-800"><b>{{ .RunsPerMin }}</b>/min (5 min avg) · <span class="{{ if .ErrorsHour }}text-red-500{{ else }}text-slate-500{{ end }}">{{ .ErrorsHour }} errors in 60 min</span></span>
             </div>
             {{ .Spark }}
 

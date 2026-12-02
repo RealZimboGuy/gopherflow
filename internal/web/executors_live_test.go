@@ -186,6 +186,26 @@ func TestBuildVMChartEndsAtLastCompleteMinute(t *testing.T) {
 	}
 }
 
+func TestStatsWindowCoversSlotZeroLateInMinute(t *testing.T) {
+	now := vmNow.Add(59*time.Second + 900*time.Millisecond) // 12:00:59.9
+	slotZero := vmNow.Add(-time.Hour)                       // 11:00:00, start of the leftmost bar
+	if got := statsWindowStart(now); got.After(slotZero) {
+		t.Fatalf("stats window starts at %v, after slot 0 (%v): its rows would not be loaded", got, slotZero)
+	}
+	e := vmExec(1, time.Second)
+	e.LastActive = now.Add(-time.Second)
+	in := executorsLiveInput{Now: now, Executors: []*domain.Executor{e}, Stats: []domain.ExecutorStat{
+		{ExecutorID: 1, Bucket: slotZero, RunsFinished: 4, Errors: 2},
+	}}
+	vm := buildExecutorsLiveVM(in)
+	if n := vm.Nodes[0]; n.ErrorsHour != 2 {
+		t.Errorf("ErrorsHour = %d, want 2 (slot 0 row counted)", n.ErrorsHour)
+	}
+	if chart := string(vm.ClusterChart); !strings.Contains(chart, `<rect x="1.0"`) || !strings.Contains(chart, "4 runs, 2 errors") {
+		t.Errorf("slot 0 row is not the leftmost bar: %s", chart)
+	}
+}
+
 func TestBuildVMRunning(t *testing.T) {
 	e := vmExec(1, time.Second)
 	var wfs []domain.Workflow

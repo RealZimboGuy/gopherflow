@@ -62,7 +62,7 @@ func TestExecutorsLiveShowsNode(t *testing.T) {
 
 	assertRendered(t, getExecutorsLive(t, tw),
 		"node-a", "reports", "9</b> / 15 busy", "at last heartbeat · peak 9 in last 2 min",
-		"<title>10 runs, 1 errors</title>", `href="/details/`+strconv.FormatInt(wfID, 10)+`"`)
+		"<title>10 runs, 1 errors</title>", "</b>/min (5 min avg)", `href="/details/`+strconv.FormatInt(wfID, 10)+`"`)
 }
 
 func TestExecutorsLiveStoppedCollapsed(t *testing.T) {
