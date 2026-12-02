@@ -332,29 +332,46 @@ func (wc *WebController) restoreHandler(w http.ResponseWriter, r *http.Request) 
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
+// loadWorkflow finds a workflow in the live tables, falling back to the archive only when the live
+// lookup reports sql.ErrNoRows. It returns sql.ErrNoRows when the workflow is in neither; any other
+// error is a real failure and is returned as is.
+func (wc *WebController) loadWorkflow(id int64) (wf *domain.Workflow, archived bool, err error) {
+	wf, err = wc.manager.WorkflowRepo.FindByID(id)
+	if err == nil {
+		return wf, false, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) || wc.manager.ArchiveRepo == nil {
+		return nil, false, err
+	}
+	wf, err = wc.manager.ArchiveRepo.FindArchivedByID(id)
+	if err != nil {
+		return nil, false, err
+	}
+	return wf, true, nil
+}
+
 // renderDetails renders the details page for a live workflow, falling back to the archive. errMsg, when
 // set, is shown as an error banner and status is the HTTP status used for the response.
 func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, wfID int64, errMsg string, status int) {
 	id := int(wfID)
-	var wf *domain.Workflow
-	var actions *[]domain.WorkflowAction
-	archived := false
-
-	wf, err := wc.manager.WorkflowRepo.FindByID(wfID)
-	if err == nil {
-		actions, _ = wc.manager.WorkflowActionRepo.FindAllByWorkflowID(wfID)
-	} else {
-		if wc.manager.ArchiveRepo != nil {
-			if awf, aerr := wc.manager.ArchiveRepo.FindArchivedByID(wfID); aerr == nil {
-				wf, archived = awf, true
-				actions, _ = wc.manager.ArchiveRepo.FindArchivedActions(wfID)
-			}
-		}
-		if wf == nil {
-			slog.Error("Failed to get workflow", "id", id, "error", err)
+	wf, archived, err := wc.loadWorkflow(wfID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			http.Error(w, "Workflow not found", http.StatusNotFound)
-			return
+		} else {
+			slog.Error("Failed to load workflow", "id", id, "error", err)
+			http.Error(w, "Internal error", http.StatusInternalServerError)
 		}
+		return
+	}
+	var actions *[]domain.WorkflowAction
+	if archived {
+		actions, err = wc.manager.ArchiveRepo.FindArchivedActions(wfID)
+	} else {
+		actions, err = wc.manager.WorkflowActionRepo.FindAllByWorkflowID(wfID)
+	}
+	if err != nil {
+		slog.Warn("Failed to load workflow actions", "id", id, "archived", archived, "error", err)
 	}
 
 	// Try to get the workflow definition; proceed with empty fields if not found
@@ -514,11 +531,15 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 			})
 		}
 	}
-	if childWorkflows, err := wc.manager.WorkflowRepo.GetChildrenByParentID(wf.ID, false); err == nil {
+	if childWorkflows, err := wc.manager.WorkflowRepo.GetChildrenByParentID(wf.ID, false); err != nil {
+		slog.Warn("Failed to load child workflows", "id", id, "error", err)
+	} else {
 		addChildren(childWorkflows, false)
 	}
 	if wc.manager.ArchiveRepo != nil {
-		if archivedChildren, err := wc.manager.ArchiveRepo.FindArchivedChildren(wf.ID); err == nil {
+		if archivedChildren, err := wc.manager.ArchiveRepo.FindArchivedChildren(wf.ID); err != nil {
+			slog.Warn("Failed to load archived child workflows", "id", id, "error", err)
+		} else {
 			addChildren(archivedChildren, true)
 		}
 	}

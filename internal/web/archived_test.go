@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/RealZimboGuy/gopherflow/internal/engine"
 	"github.com/RealZimboGuy/gopherflow/internal/repository"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/core"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
@@ -243,4 +245,62 @@ func TestRestoreHandlerConflictShowsMessage(t *testing.T) {
 	if !strings.Contains(body, `id="restoreForm"`) || !strings.Contains(body, "read only") {
 		t.Errorf("details page not re-rendered in archived view")
 	}
+}
+
+type failingWorkflowRepo struct {
+	engine.WorkflowRepo
+	err error
+}
+
+func (f failingWorkflowRepo) FindByID(int64) (*domain.Workflow, error) { return nil, f.err }
+
+type fakeArchiveRepo struct {
+	engine.ArchiveRepo
+	wf  *domain.Workflow
+	err error
+}
+
+func (f fakeArchiveRepo) FindArchivedByID(int64) (*domain.Workflow, error) { return f.wf, f.err }
+func (f fakeArchiveRepo) FindArchivedActions(int64) (*[]domain.WorkflowAction, error) {
+	return &[]domain.WorkflowAction{}, nil
+}
+func (f fakeArchiveRepo) FindArchivedChildren(int64) (*[]domain.Workflow, error) {
+	return &[]domain.Workflow{}, nil
+}
+
+func TestDetailsLookupErrors(t *testing.T) {
+	archivedRow := &domain.Workflow{ID: 7, WorkflowType: "DemoWorkflow", Archived: sql.NullTime{Time: time.Now(), Valid: true}}
+	boom := errors.New("connection refused")
+
+	t.Run("live db error is 500 and never archived", func(t *testing.T) {
+		tw := newTestWeb(t)
+		tw.Ctrl.manager.WorkflowRepo = failingWorkflowRepo{WorkflowRepo: tw.Ctrl.manager.WorkflowRepo, err: boom}
+		tw.Ctrl.manager.ArchiveRepo = fakeArchiveRepo{wf: archivedRow}
+		w := tw.getDetails(7)
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want 500", w.Code)
+		}
+		if strings.Contains(w.Body.String(), "read only") || strings.Contains(w.Body.String(), "Restore") {
+			t.Errorf("must not render archived view: %s", w.Body.String())
+		}
+	})
+	t.Run("archive db error is 500", func(t *testing.T) {
+		tw := newTestWeb(t)
+		tw.Ctrl.manager.ArchiveRepo = fakeArchiveRepo{err: boom}
+		if w := tw.getDetails(7); w.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want 500", w.Code)
+		}
+	})
+	t.Run("not in either is 404", func(t *testing.T) {
+		tw := newTestWeb(t)
+		tw.Ctrl.manager.ArchiveRepo = fakeArchiveRepo{err: sql.ErrNoRows}
+		if w := tw.getDetails(7); w.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404", w.Code)
+		}
+	})
+}
+
+func TestRestoreWakeupWithHandBuiltManager(t *testing.T) {
+	// a manager built by hand has a nil wakeup channel; Wakeup must not panic or block
+	(&engine.WorkflowManager{}).Wakeup()
 }
