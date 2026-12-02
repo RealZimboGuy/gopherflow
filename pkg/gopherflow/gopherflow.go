@@ -34,11 +34,12 @@ import (
 
 // App wires together the workflow engine, repositories, and HTTP server.
 type App struct {
-	DB               *sql.DB
-	Manager          *engine.WorkflowManager
-	WorkflowRegistry map[string]func() core.Workflow
-	clock            core.Clock
-	Repos            struct {
+	DB                 *sql.DB
+	Manager            *engine.WorkflowManager
+	WorkflowRegistry   map[string]func() core.Workflow
+	clock              core.Clock
+	builtInMaintenance bool // SetupWithClock registered the framework's maintenance workflow
+	Repos              struct {
 		Workflows     *repository.WorkflowRepository
 		Actions       *repository.WorkflowActionRepository
 		Executors     *repository.ExecutorRepository
@@ -103,6 +104,7 @@ func SetupWithClock(registry map[string]func() core.Workflow, clock core.Clock) 
 		fullRegistry[name] = factory
 	}
 	if _, ok := fullRegistry[maintenance.WorkflowType]; !ok {
+		app.builtInMaintenance = true
 		fullRegistry[maintenance.WorkflowType] = maintenance.NewFactory(
 			app.Repos.Archive, clock, config.GetSystemSettingString(config.ENGINE_EXECUTOR_GROUP))
 	}
@@ -133,12 +135,21 @@ func SetupWithClock(registry map[string]func() core.Workflow, clock core.Clock) 
 	return app
 }
 
-// Run starts the workflow engine and HTTP server.
-func (a *App) Run(ctx context.Context) error {
+// ensureMaintenance creates the maintenance instance, unless the application registered its own
+// workflow under the maintenance type name (the framework's instance would then run the wrong code).
+func (a *App) ensureMaintenance() {
+	if !a.builtInMaintenance {
+		return
+	}
 	if err := maintenance.EnsureInstance(a.Repos.Workflows, a.Repos.Archive, a.clock,
 		config.GetSystemSettingString(config.ENGINE_EXECUTOR_GROUP)); err != nil {
 		slog.Error("Could not ensure the maintenance workflow exists", "error", err)
 	}
+}
+
+// Run starts the workflow engine and HTTP server.
+func (a *App) Run(ctx context.Context) error {
+	a.ensureMaintenance()
 
 	// start engine in background
 	dur, _ := time.ParseDuration(config.GetSystemSettingString(config.ENGINE_CHECK_DB_INTERVAL))

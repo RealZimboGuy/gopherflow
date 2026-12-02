@@ -68,9 +68,16 @@ func (w *Workflow) GetAllStates() []models.WorkflowState {
 	}
 }
 
-// Init moves straight on to Maintain.
+// Init runs at once but only schedules the first Maintain run one run interval ahead, so an
+// operator has time to adjust the state variables before anything is archived or trimmed.
 func (w *Workflow) Init(ctx context.Context) (*models.NextState, error) {
-	return &models.NextState{Name: StateMaintain}, nil
+	cfg := ParseConfig(w.StateVariables)
+	first := w.clock.Now().Add(time.Duration(cfg.RunIntervalMinutes) * time.Minute)
+	return &models.NextState{
+		Name:          StateMaintain,
+		NextExecution: first,
+		ActionLog:     "First maintenance run scheduled for " + first.Format(time.RFC3339),
+	}, nil
 }
 
 // Maintain runs one pass and reschedules itself. Repository failures are

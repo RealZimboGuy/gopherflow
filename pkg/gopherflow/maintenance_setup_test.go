@@ -49,3 +49,36 @@ func TestSetupKeepsCallerOverride(t *testing.T) {
 		t.Error("the caller's own registration was replaced")
 	}
 }
+
+func maintenanceInstances(t *testing.T, app *App) int {
+	t.Helper()
+	var n int
+	if err := app.DB.QueryRow(`SELECT COUNT(*) FROM workflow WHERE workflow_type = ?`,
+		maintenance.WorkflowType).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestEnsureMaintenanceSkippedForCallerRegisteredType(t *testing.T) {
+	t.Setenv(config.MAINTENANCE_ENABLED, "true")
+	registry := map[string]func() core.Workflow{
+		maintenance.WorkflowType: func() core.Workflow { return nil },
+	}
+	app := setupForMaintenanceTest(t, registry)
+
+	app.ensureMaintenance()
+	if n := maintenanceInstances(t, app); n != 0 {
+		t.Errorf("framework inserted %d maintenance instances over the caller's own workflow", n)
+	}
+}
+
+func TestEnsureMaintenanceCreatesBuiltInInstance(t *testing.T) {
+	t.Setenv(config.MAINTENANCE_ENABLED, "true")
+	app := setupForMaintenanceTest(t, map[string]func() core.Workflow{})
+
+	app.ensureMaintenance()
+	if n := maintenanceInstances(t, app); n != 1 {
+		t.Errorf("maintenance instances = %d, want 1", n)
+	}
+}

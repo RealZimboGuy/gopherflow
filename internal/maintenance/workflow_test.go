@@ -269,6 +269,42 @@ func TestStateMachineShape(t *testing.T) {
 	}
 }
 
+func TestInitSchedulesFirstRunOneIntervalAhead(t *testing.T) {
+	clock := &fakeClock{now: t0}
+	w := newWF(&fakeArchive{}, clock, nil)
+	ns, err := w.Init(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := t0.Add(60 * time.Minute)
+	if ns.Name != StateMaintain || !ns.NextExecution.Equal(want) {
+		t.Errorf("Init -> %s at %v, want Maintain at %v", ns.Name, ns.NextExecution, want)
+	}
+	if wantLog := "First maintenance run scheduled for " + want.Format(time.RFC3339); ns.ActionLog != wantLog {
+		t.Errorf("ActionLog = %q, want %q", ns.ActionLog, wantLog)
+	}
+}
+
+func TestInitUsesConfiguredInterval(t *testing.T) {
+	vars := DefaultStateVars()
+	vars[VarRunIntervalMinutes] = "15"
+	w := newWF(&fakeArchive{}, &fakeClock{now: t0}, vars)
+	ns, _ := w.Init(context.Background())
+	if want := t0.Add(15 * time.Minute); !ns.NextExecution.Equal(want) {
+		t.Errorf("NextExecution = %v, want %v", ns.NextExecution, want)
+	}
+}
+
+func TestInitFallsBackToDefaultIntervalOnBadValue(t *testing.T) {
+	vars := DefaultStateVars()
+	vars[VarRunIntervalMinutes] = "bogus"
+	w := newWF(&fakeArchive{}, &fakeClock{now: t0}, vars)
+	ns, _ := w.Init(context.Background())
+	if want := t0.Add(60 * time.Minute); !ns.NextExecution.Equal(want) {
+		t.Errorf("NextExecution = %v, want %v", ns.NextExecution, want)
+	}
+}
+
 // ---- EnsureInstance ----
 
 type fakeWorkflows struct {
