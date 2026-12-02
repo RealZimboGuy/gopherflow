@@ -378,6 +378,7 @@ func (r *ArchiveRepository) Restore(id int64, username string) error {
 
 	// 1. claim (lock) the requested row and each archived ancestor, collecting ancestors-first order.
 	var chain []domain.Workflow // requested first, then its ancestors
+	var missingParent int64     // parent of the topmost restored workflow when it exists nowhere
 	cur := id
 	for {
 		if _, err := tx.Exec(`UPDATE workflow_archive SET archived = archived WHERE id = `+placeholder(1), cur); err != nil {
@@ -389,7 +390,15 @@ func (r *ArchiveRepository) Restore(id int64, username string) error {
 			if len(chain) == 0 {
 				return ErrNotArchived
 			}
-			break // parent is live (or gone); nothing more to restore
+			// the parent is not archived: leave it if live, otherwise it is gone and the link is dropped.
+			var one int64
+			err := tx.QueryRow(`SELECT id FROM workflow WHERE id = `+placeholder(1), cur).Scan(&one)
+			if err == sql.ErrNoRows {
+				missingParent = cur
+			} else if err != nil {
+				return err
+			}
+			break
 		}
 		if err != nil {
 			return err
@@ -416,12 +425,18 @@ func (r *ArchiveRepository) Restore(id int64, username string) error {
 	}
 
 	// 3. copy ancestors before descendants (self-referencing foreign key), one workflow per statement.
+	// strings.Replace relies on "modified" (and "parent_workflow_id") appearing exactly once in workflowCols.
 	selectCols := strings.Replace(workflowCols, "modified", nowFunc(r.clock), 1)
+	orphanCols := strings.Replace(selectCols, "parent_workflow_id", "NULL", 1)
 	ids := make([]int64, len(chain))
 	for i := range chain {
 		wf := chain[len(chain)-1-i]
 		ids[i] = wf.ID
-		if _, err := tx.Exec(`INSERT INTO workflow (`+workflowCols+`) SELECT `+selectCols+
+		cols := selectCols
+		if missingParent != 0 && i == 0 {
+			cols = orphanCols // topmost restored workflow: its parent no longer exists
+		}
+		if _, err := tx.Exec(`INSERT INTO workflow (`+workflowCols+`) SELECT `+cols+
 			` FROM workflow_archive WHERE id = `+placeholder(1), wf.ID); err != nil {
 			return err
 		}
@@ -447,9 +462,13 @@ func (r *ArchiveRepository) Restore(id int64, username string) error {
 	}
 
 	// 5. audit trail on the requested workflow.
+	text := "Restored from archive by " + username
+	if missingParent != 0 {
+		text += fmt.Sprintf("; parent workflow %d no longer exists", missingParent)
+	}
 	if _, err := tx.Exec(`INSERT INTO workflow_actions (workflow_id, executor_id, execution_count, retry_count, type, name, text, date_time)
 		VALUES (`+placeholder(1)+`, 0, 0, 0, 'RESTORED', `+placeholder(2)+`, `+placeholder(3)+`, `+placeholder(4)+`)`,
-		id, chain[0].State, "Restored from archive by "+username, r.clock.Now()); err != nil {
+		id, chain[0].State, text, r.clock.Now()); err != nil {
 		return err
 	}
 	return tx.Commit()
