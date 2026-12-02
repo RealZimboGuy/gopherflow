@@ -4,17 +4,19 @@
         <div class="text-sm text-slate-600">Results: {{ .Results }} | Offset: {{ .Offset }} | Limit: {{ .Limit }}</div>
         <div class="flex items-center gap-2">
             {{- if gt .Offset 0 }}
-            <button class="px-3 py-1 rounded border border-cyan-200 text-slate-700 hover:bg-cyan-600 hover:text-white"
+            <button data-page="prev" class="px-3 py-1 rounded border border-cyan-200 text-slate-700 hover:bg-cyan-600 hover:text-white"
                     hx-get="/search/results?q={{ .Q }}&status={{ .Status }}&state={{ .State }}&workflowType={{ .WorkflowType }}&executorGroup={{ .ExecutorGroup }}{{ if .Archived }}&archived=1{{ end }}&limit={{ .Limit }}&offset={{ .PrevOffset }}"
                     hx-target="#results">
                 Prev
             </button>
             {{- end }}
-            <button class="px-3 py-1 rounded border border-cyan-200 text-slate-700 hover:bg-cyan-600 hover:text-white"
+            {{- if .HasNext }}
+            <button data-page="next" class="px-3 py-1 rounded border border-cyan-200 text-slate-700 hover:bg-cyan-600 hover:text-white"
                     hx-get="/search/results?q={{ .Q }}&status={{ .Status }}&state={{ .State }}&workflowType={{ .WorkflowType }}&executorGroup={{ .ExecutorGroup }}{{ if .Archived }}&archived=1{{ end }}&limit={{ .Limit }}&offset={{ .NextOffset }}"
                     hx-target="#results">
                 Next
             </button>
+            {{- end }}
         </div>
     </div>
 

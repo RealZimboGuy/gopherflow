@@ -45,6 +45,7 @@ type searchResultsVM struct {
 	ExecutorGroup string
 	PrevOffset    int64
 	NextOffset    int64
+	HasNext       bool
 	Archived      bool
 }
 
@@ -797,8 +798,9 @@ func (wc *WebController) searchResultsHandler(w http.ResponseWriter, r *http.Req
 		State:         state,
 		WorkflowType:  wfType,
 		ExecutorGroup: execGroup,
-		Limit:         limit,
-		Offset:        offset,
+		// One extra row tells us whether another page exists.
+		Limit:  limit + 1,
+		Offset: offset,
 	}
 
 	results, err := wc.manager.SearchWorkflows(req)
@@ -829,6 +831,11 @@ func (wc *WebController) searchResultsHandler(w http.ResponseWriter, r *http.Req
 		}
 	}
 
+	hasNext := int64(len(rows)) > limit
+	if hasNext {
+		rows = rows[:limit]
+	}
+
 	prevOffset := offset - limit
 	if prevOffset < 0 {
 		prevOffset = 0
@@ -847,6 +854,7 @@ func (wc *WebController) searchResultsHandler(w http.ResponseWriter, r *http.Req
 		ExecutorGroup: execGroup,
 		PrevOffset:    prevOffset,
 		NextOffset:    nextOffset,
+		HasNext:       hasNext,
 		Archived:      archived,
 	}
 

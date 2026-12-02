@@ -64,7 +64,9 @@ func TestSearchResultsArchivedFlag(t *testing.T) {
 	if !strings.Contains(body, `data-archived-badge`) {
 		t.Errorf("archived row missing badge")
 	}
-	if !strings.Contains(body, "archived=1") {
+	id2 := tw.seedWorkflow(t, "ext-old-2")
+	tw.archiveWorkflow(t, id2)
+	if paged := get("archived=1&limit=1"); !strings.Contains(paged, "archived=1") {
 		t.Errorf("paging links must preserve archived=1")
 	}
 

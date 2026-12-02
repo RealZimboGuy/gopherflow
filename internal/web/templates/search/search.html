@@ -81,14 +81,18 @@
         </main>
     </div>
 </div>
+<style>
+/* Once the search-select script runs, the real selects are visually hidden. A stylesheet rule (not a class on the
+   select) survives htmx swaps, which restore a swapped element's own attributes when they settle. */
+html.ss-on select[data-search-select] { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+</style>
 <script>
 // Search-select: type-to-filter combobox layered over the real <select data-search-select>, which stays the
 // source of truth (value, form, htmx attributes). Re-run after htmx swaps to enhance a replaced #state select.
 function initSearchSelects() {
     const norm = s => s.trim().toLowerCase();
     function enhance(sel) {
-        sel.dataset.ssDone = '1';
-        sel.classList.add('sr-only');
+        sel._ssDone = true;
         sel.tabIndex = -1;
         sel.setAttribute('aria-hidden', 'true');
         const opts = Array.from(sel.options);
@@ -106,7 +110,7 @@ function initSearchSelects() {
         input.setAttribute('aria-autocomplete', 'list');
         input.setAttribute('aria-expanded', 'false');
         input.setAttribute('aria-controls', listId);
-        input.className = sel.className.replace('sr-only', '').trim() + ' disabled:bg-gray-100 disabled:text-gray-400';
+        input.className = sel.className + ' disabled:bg-gray-100 disabled:text-gray-400';
         const chars = Math.max(...opts.map(o => o.text.length), 8);
         input.style.width = Math.min(Math.max(chars + 5, 11), 30) + 'ch';
         list.id = listId;
@@ -177,8 +181,9 @@ function initSearchSelects() {
     }
     function sync() {
         document.querySelectorAll('[data-ss-widget]').forEach(w => { if (!w._sel.isConnected) w.remove(); });
-        document.querySelectorAll('select[data-search-select]:not([data-ss-done])').forEach(enhance);
+        document.querySelectorAll('select[data-search-select]').forEach(s => { if (!s._ssDone) enhance(s); });
     }
+    document.documentElement.classList.add('ss-on');
     sync();
     document.body.addEventListener('htmx:afterSwap', sync);
     document.body.addEventListener('htmx:afterSettle', sync);
