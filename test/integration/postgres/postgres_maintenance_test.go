@@ -19,6 +19,7 @@ import (
 // restorable, and the archive repository SQL works on this database.
 func TestMaintenanceAndArchive(t *testing.T) {
 	RunTestWithSetup(t, func(t *testing.T, port int) {
+		common.UseFastOrphanRelease(t)
 		clock := integration.NewFakeClock(time.Now())
 		gopherflow.SetupLoggerWithClock(slog.LevelWarn, clock)
 		workflowRegistry := map[string]func() core.Workflow{
@@ -43,5 +44,6 @@ func TestMaintenanceAndArchive(t *testing.T) {
 		defer db.Close()
 
 		common.RunMaintenanceChecks(t, db, fmt.Sprintf("http://localhost:%d", port))
+		common.RunOrphanReleaseCheck(t, db, fmt.Sprintf("http://localhost:%d", port))
 	})
 }

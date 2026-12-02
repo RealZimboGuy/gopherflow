@@ -30,6 +30,21 @@ type MockWorkflowRepo struct {
 	MarkWorkflowAsScheduledForExecutionFunc       func(id int64, executorId int64, modified time.Time) bool
 	FindStuckWorkflowsFunc                        func(minutesRepair string, executorGroup string, limit int) (*[]domain.Workflow, error)
 	LockWorkflowByModifiedFunc                    func(id int64, modified time.Time) bool
+	FindHeldByExecutorFunc                        func(executorID int64, cutoff time.Time, limit int) (*[]domain.Workflow, error)
+	ReleaseHeldWorkflowFunc                       func(id int64, executorID int64, modified time.Time) bool
+}
+
+func (m *MockWorkflowRepo) FindHeldByExecutor(executorID int64, cutoff time.Time, limit int) (*[]domain.Workflow, error) {
+	if m.FindHeldByExecutorFunc != nil {
+		return m.FindHeldByExecutorFunc(executorID, cutoff, limit)
+	}
+	return nil, nil
+}
+func (m *MockWorkflowRepo) ReleaseHeldWorkflow(id int64, executorID int64, modified time.Time) bool {
+	if m.ReleaseHeldWorkflowFunc != nil {
+		return m.ReleaseHeldWorkflowFunc(id, executorID, modified)
+	}
+	return false
 }
 
 func (m *MockWorkflowRepo) UpdateWorkflowStatus(id int64, status string) error {

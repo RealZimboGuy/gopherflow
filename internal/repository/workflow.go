@@ -587,6 +587,59 @@ func (r *WorkflowRepository) LockWorkflowByModified(id int64, modified time.Time
 	}
 	return rowsAffected == 1
 }
+
+// heldStatuses are the statuses a row can be in while a worker holds it.
+const heldStatuses = `('SCHEDULED', 'EXECUTING', 'IN_PROGRESS')`
+
+// FindHeldByExecutor returns the workflows that carry executorID, are in a status a worker
+// holds, and were last modified before cutoff.
+func (r *WorkflowRepository) FindHeldByExecutor(executorID int64, cutoff time.Time, limit int) (*[]domain.Workflow, error) {
+	query := `
+		SELECT ` + ALL_COLUMNS + `
+		FROM workflow
+		WHERE executor_id = ` + placeholder(1) + `
+		  AND status IN ` + heldStatuses + `
+		  AND modified < ` + placeholder(2) + `
+		ORDER BY modified ASC
+		LIMIT ` + placeholder(3) + `
+	`
+	rows, err := r.db.Query(query, executorID, formatDateInDatabase(cutoff), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var workflows []domain.Workflow
+	for rows.Next() {
+		var wf domain.Workflow
+		if err := rows.Scan(&wf.ID, &wf.Status, &wf.ExecutionCount, &wf.RetryCount, &wf.Created, &wf.Modified,
+			&wf.NextActivation, &wf.Started, &wf.ExecutorID, &wf.ExecutorGroup, &wf.WorkflowType, &wf.ExternalID,
+			&wf.BusinessKey, &wf.State, &wf.StateVars, &wf.ParentWorkflowID); err != nil {
+			return nil, err
+		}
+		workflows = append(workflows, wf)
+	}
+	return &workflows, rows.Err()
+}
+
+// ReleaseHeldWorkflow hands a workflow back to the poller: no executor, IN_PROGRESS, due now.
+// It only acts if the row is still held by executorID and untouched since modified was read,
+// and reports whether it did.
+func (r *WorkflowRepository) ReleaseHeldWorkflow(id int64, executorID int64, modified time.Time) bool {
+	query := `
+		UPDATE workflow
+		SET status = 'IN_PROGRESS', executor_id = NULL, next_activation = ` + nowFunc(r.clock) + `, modified = ` + nowFunc(r.clock) + `
+		WHERE id = ` + placeholder(1) + ` AND executor_id = ` + placeholder(2) + ` AND modified = ` + placeholder(3) + `
+		  AND status IN ` + heldStatuses + `
+	`
+	result, err := r.db.Exec(query, id, executorID, formatDateInDatabase(modified))
+	if err != nil {
+		slog.Error("Failed to release held workflow", "error", err, "id", id)
+		return false
+	}
+	n, err := result.RowsAffected()
+	return err == nil && n == 1
+}
+
 func (r *WorkflowRepository) SearchWorkflows(req models.SearchWorkflowRequest) (*[]domain.Workflow, error) {
 
 	whereClause, args := buildWhereClause(req)

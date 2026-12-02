@@ -63,6 +63,10 @@ func (r *stubRepo) FindStuckWorkflows(_ string, _ string, _ int) (*[]domain.Work
 	return nil, nil
 }
 func (r *stubRepo) LockWorkflowByModified(_ int64, _ time.Time) bool { return true }
+func (r *stubRepo) FindHeldByExecutor(_ int64, _ time.Time, _ int) (*[]domain.Workflow, error) {
+	return nil, nil
+}
+func (r *stubRepo) ReleaseHeldWorkflow(_ int64, _ int64, _ time.Time) bool { return false }
 func (r *stubRepo) SearchWorkflows(_ models.SearchWorkflowRequest) (*[]domain.Workflow, error) {
 	return nil, nil
 }

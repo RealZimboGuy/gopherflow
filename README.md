@@ -319,11 +319,38 @@ state variable from the console or the API, the `LOG` action added to that
 workflow names the user, for example `User admin manually changed state to
 Init`. A request made with an API key is named after the key's user.
 
+A manual state change is refused while a worker holds the workflow. If its
+status is `SCHEDULED` or `EXECUTING`, the API answers `409` with `workflow is
+executing, try again`; the worker would otherwise overwrite the change when it
+finished.
+
 **Upgrading.** The release adds migration 000006, which adds a `role` column to
 `users`. Every existing user, including the seeded `admin`, becomes an Admin, so
 nothing changes for them until you set someone to Read only. On Postgres the
 migration also moves the `users` id sequence past the seeded admin, which fixes
 a duplicate key error when creating the first user on a fresh database.
+
+### Recovery
+
+Two background checks put a stranded workflow back in the queue. Both mark it
+with a `REPAIRED` action, and both mean the state it was in runs again, so a
+state must tolerate being run twice.
+
+- **A node died.** Every node looks for workflows held by an executor that has
+  stopped heartbeating and re-queues them. Tune with
+  `GFLOW_ENGINE_STUCK_WORKFLOWS_INTERVAL` (default `60s`) and
+  `GFLOW_ENGINE_STUCK_WORKFLOWS_REPAIR_AFTER_MINUTES` (default `5`).
+- **A write failed on a live node.** If a database statement fails part-way
+  through a run, the row still names the node although nothing is running it.
+  Each node knows what it has in flight, so it releases any workflow it holds on
+  paper but is not running. Tune with `GFLOW_ENGINE_ORPHAN_WORKFLOWS_INTERVAL`
+  (default `60s`) and `GFLOW_ENGINE_ORPHAN_WORKFLOWS_RELEASE_AFTER` (default
+  `5m`, how long the row must be untouched). A long-running state is never
+  released by this check, however long it takes.
+
+A node skips workflows whose type it has not registered and leaves them for a
+node that has, so nodes running different versions can share a database during
+a rolling deploy.
 
 ## REST API
 

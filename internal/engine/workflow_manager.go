@@ -9,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/RealZimboGuy/gopherflow/internal/config"
@@ -34,6 +35,9 @@ type WorkflowManager struct {
 	clock              core.Clock
 	builtIn            map[string]bool
 	unknownTypes       map[string]bool // type names already warned about; used by the poll loop only
+
+	inFlightMu sync.Mutex
+	inFlight   map[int64]struct{} // workflows this node has claimed and not yet finished running
 }
 
 // MarkBuiltIn records that the framework itself registered the workflow type name, so operators
@@ -151,13 +155,14 @@ func (wm *WorkflowManager) StartEngine(ctx context.Context, pollInterval time.Du
 	registerWorkflowDefinitions(ctx, wm)
 
 	go startWorkflowRepairService(ctx, wm)
+	go wm.orphanLoop(ctx)
 
 	// log starting and number of workers
 	slog.Info("Starting workflow engine", "workers", config.GetSystemSettingInteger(config.ENGINE_EXECUTOR_SIZE), "queue_size", queueSize)
 	for i := 0; i < config.GetSystemSettingInteger(config.ENGINE_EXECUTOR_SIZE); i++ {
 		//create a new context for each worker
 		workerContext := context.WithValue(ctx, core.CtxKeyWorkerId, i)
-		go Worker(workerContext, i, wm.executorID, wm.WorkflowRepo, wm.WorkflowActionRepo, workflowQueue, wm.stats)
+		go Worker(workerContext, i, wm.executorID, wm.WorkflowRepo, wm.WorkflowActionRepo, workflowQueue, wm.stats, wm.unhold)
 	}
 
 	slog.Info("Workflow engine started", "poll_interval", pollInterval.String())
@@ -418,9 +423,12 @@ func (wm *WorkflowManager) pollAndRunWorkflows(ctx context.Context) {
 
 		// first we mark the workflow as running
 		slog.InfoContext(ctx, "Marking workflow as scheduled for execution", "business_key", wf.BusinessKey, "externalId", wf.ExternalID)
+		// Recorded before the claim, so the orphan check never sees a claimed row it does not know about.
+		wm.hold(wf.ID)
 		exclusiveLock := wm.WorkflowRepo.MarkWorkflowAsScheduledForExecution(wf.ID, wm.executorID, wf.Modified)
 
 		if !exclusiveLock {
+			wm.unhold(wf.ID)
 			slog.InfoContext(ctx, "Unable to gain lock on workflow, possibly piced up by other executor", "business_key", wf.BusinessKey, "externalId", wf.ExternalID)
 			_, _ = wm.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: wm.executorID, ExecutionCount: 1, Type: "LOCK_FAILED", Name: "LOCK_FAILED", Text: "Failed to Acquier a lock on the workflow", DateTime: time.Now()})
 			continue

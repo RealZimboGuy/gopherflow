@@ -149,6 +149,7 @@ func TestStress(t *testing.T) {
 	t.Run("ConnectionFaults", func(t *testing.T) {
 		s := h.scenario(t, "faults")
 		s.seedMix(scale())
+		s.allowRepairXtra = true // a released workflow re-runs the state it was in
 		s.startNodes(2, nil)
 		s.terminateBackends(15*time.Second, 3*time.Millisecond)
 		s.waitSettled(25*time.Second, 5*time.Minute)
@@ -364,6 +365,8 @@ func (s *scenario) startNodes(n int, extraEnv func(i int) []string) {
 			"GFLOW_ENGINE_CHECK_DB_INTERVAL=100ms",
 			"GFLOW_ENGINE_STUCK_WORKFLOWS_INTERVAL=5s",
 			"GFLOW_ENGINE_STUCK_WORKFLOWS_REPAIR_AFTER_MINUTES=1",
+			"GFLOW_ENGINE_ORPHAN_WORKFLOWS_INTERVAL=2s",
+			"GFLOW_ENGINE_ORPHAN_WORKFLOWS_RELEASE_AFTER=5s",
 			"GFLOW_MAINTENANCE_ENABLED=false",
 			"STRESS_NODE="+name,
 			"STRESS_LEDGER_URL="+s.dsn+"&application_name=ledger",

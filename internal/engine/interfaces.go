@@ -27,6 +27,8 @@ type WorkflowRepo interface {
 	MarkWorkflowAsScheduledForExecution(id int64, executorId int64, modified time.Time) bool
 	FindStuckWorkflows(minutesRepair string, executorGroup string, limit int) (*[]domain.Workflow, error)
 	LockWorkflowByModified(id int64, modified time.Time) bool
+	FindHeldByExecutor(executorID int64, cutoff time.Time, limit int) (*[]domain.Workflow, error)
+	ReleaseHeldWorkflow(id int64, executorID int64, modified time.Time) bool
 	SearchWorkflows(req models.SearchWorkflowRequest) (*[]domain.Workflow, error)
 	GetTopExecuting(limit int) (*[]domain.Workflow, error)
 	GetNextToExecute(limit int) (*[]domain.Workflow, error)

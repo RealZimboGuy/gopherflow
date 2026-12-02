@@ -12,9 +12,11 @@ const ENGINE_SERVER_WEB_PORT = "GFLOW_ENGINE_SERVER_WEB_PORT"
 const ENGINE_CHECK_DB_INTERVAL = "GFLOW_ENGINE_CHECK_DB_INTERVAL"
 const ENGINE_STUCK_WORKFLOWS_INTERVAL = "GFLOW_ENGINE_STUCK_WORKFLOWS_INTERVAL"
 const ENGINE_STUCK_WORKFLOWS_REPAIR_AFTER_MINUTES = "GFLOW_ENGINE_STUCK_WORKFLOWS_REPAIR_AFTER_MINUTES"
-const ENGINE_BATCH_SIZE = "GFLOW_ENGINE_BATCH_SIZE"         //number of workflows to pull from the database at a time
-const ENGINE_EXECUTOR_GROUP = "GFLOW_ENGINE_EXECUTOR_GROUP" //the group id of the exexutor that it will process jobs from
-const ENGINE_EXECUTOR_SIZE = "GFLOW_ENGINE_EXECUTOR_SIZE"   //number of workers to run ie the parallel nature of the jobs
+const ENGINE_ORPHAN_WORKFLOWS_INTERVAL = "GFLOW_ENGINE_ORPHAN_WORKFLOWS_INTERVAL"           //how often a node looks for workflows it holds but is not running
+const ENGINE_ORPHAN_WORKFLOWS_RELEASE_AFTER = "GFLOW_ENGINE_ORPHAN_WORKFLOWS_RELEASE_AFTER" //how long such a workflow must be untouched before it is released
+const ENGINE_BATCH_SIZE = "GFLOW_ENGINE_BATCH_SIZE"                                         //number of workflows to pull from the database at a time
+const ENGINE_EXECUTOR_GROUP = "GFLOW_ENGINE_EXECUTOR_GROUP"                                 //the group id of the exexutor that it will process jobs from
+const ENGINE_EXECUTOR_SIZE = "GFLOW_ENGINE_EXECUTOR_SIZE"                                   //number of workers to run ie the parallel nature of the jobs
 const WEB_SESSION_EXPIRY_HOURS = "GFLOW_WEB_SESSION_EXPIRY_HOURS"
 const ENGINE_STATS_RETENTION_DAYS = "GFLOW_ENGINE_STATS_RETENTION_DAYS" //days of executor_stats rows to keep
 const ENGINE_STATS_FLUSH_INTERVAL = "GFLOW_ENGINE_STATS_FLUSH_INTERVAL" //how often each executor writes an executor_stats row
@@ -48,6 +50,12 @@ func GetSystemSettingString(settingKey string) string {
 	}
 	if settingKey == ENGINE_STUCK_WORKFLOWS_INTERVAL {
 		return "60s" // default to 60 seconds
+	}
+	if settingKey == ENGINE_ORPHAN_WORKFLOWS_INTERVAL {
+		return "60s"
+	}
+	if settingKey == ENGINE_ORPHAN_WORKFLOWS_RELEASE_AFTER {
+		return "5m"
 	}
 	if settingKey == ENGINE_BATCH_SIZE {
 		return "15" // default to 5 seconds
