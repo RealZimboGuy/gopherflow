@@ -400,11 +400,7 @@ func (c *WorkflowsController) handleRestoreWorkflow(w http.ResponseWriter, r *ht
 		http.Error(w, "workflow not found", http.StatusNotFound)
 		return
 	}
-	username := "unknown"
-	if u, ok := r.Context().Value(core.CtxKeyUsername).(string); ok && u != "" {
-		username = u
-	}
-	if err := c.WorkflowManager.ArchiveRepo.Restore(id, username); err != nil {
+	if err := c.WorkflowManager.ArchiveRepo.Restore(id, requestUsername(r)); err != nil {
 		var inUse *repository.ExternalIDInUseError
 		switch {
 		case errors.Is(err, repository.ErrNotArchived):
@@ -484,7 +480,7 @@ func (c *WorkflowsController) handleUpdateWorkflowState(w http.ResponseWriter, r
 		return
 	}
 	//add a log action
-	_, _ = c.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: 0, ExecutionCount: wf.RetryCount, Type: "LOG", Name: wf.State, Text: "User Manually Changed State :" + req.State, DateTime: time.Now()})
+	_, _ = c.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: 0, ExecutionCount: wf.RetryCount, Type: "LOG", Name: wf.State, Text: "User " + requestUsername(r) + " manually changed state to " + req.State, DateTime: time.Now()})
 
 	if err := c.WorkflowRepo.UpdateNextActivationSpecific(wf.ID, next); err != nil {
 		slog.Error("UpdateNextActivationSpecific failed", "error", err)
@@ -558,7 +554,7 @@ func (c *WorkflowsController) handleUpdateWorkflowStateAndWait(w http.ResponseWr
 		return
 	}
 	//add a log action
-	_, _ = c.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: 0, ExecutionCount: wf.RetryCount, Type: "LOG", Name: wf.State, Text: "User Manually Changed State :" + req.UpdateWorkflowStateRequest.State, DateTime: time.Now()})
+	_, _ = c.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: 0, ExecutionCount: wf.RetryCount, Type: "LOG", Name: wf.State, Text: "User " + requestUsername(r) + " manually changed state to " + req.UpdateWorkflowStateRequest.State, DateTime: time.Now()})
 
 	if req.UpdateStateVarRequest.Key != "" {
 		// Parse current state vars JSON to map
@@ -577,7 +573,7 @@ func (c *WorkflowsController) handleUpdateWorkflowStateAndWait(w http.ResponseWr
 			http.Error(w, "failed to update state var", http.StatusInternalServerError)
 			return
 		}
-		_, _ = c.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: 0, ExecutionCount: wf.RetryCount, Type: "LOG", Name: wf.State, Text: "Updated state var: " + req.UpdateStateVarRequest.Key, DateTime: time.Now()})
+		_, _ = c.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: 0, ExecutionCount: wf.RetryCount, Type: "LOG", Name: wf.State, Text: "User " + requestUsername(r) + " updated state var: " + req.UpdateStateVarRequest.Key, DateTime: time.Now()})
 	}
 
 	if err := c.WorkflowRepo.UpdateNextActivationSpecific(wf.ID, next); err != nil {
@@ -668,7 +664,7 @@ func (c *WorkflowsController) handleUpdateStateVar(w http.ResponseWriter, r *htt
 		return
 	}
 	// Record action indicating which state var was updated
-	_, _ = c.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: 0, ExecutionCount: wf.RetryCount, Type: "LOG", Name: wf.State, Text: "Updated state var: " + key, DateTime: time.Now()})
+	_, _ = c.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: 0, ExecutionCount: wf.RetryCount, Type: "LOG", Name: wf.State, Text: "User " + requestUsername(r) + " updated state var: " + key, DateTime: time.Now()})
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(models.UpdateStateVarResponse{OK: true})
 }
@@ -724,4 +720,13 @@ func contains(arr []string, val string) bool {
 		}
 	}
 	return false
+}
+
+// requestUsername is the authenticated user of r, as set by the auth middleware for both console sessions and
+// API keys, or "unknown" when the request carries none. It names who did something in a workflow's action log.
+func requestUsername(r *http.Request) string {
+	if u, ok := r.Context().Value(core.CtxKeyUsername).(string); ok && u != "" {
+		return u
+	}
+	return "unknown"
 }
