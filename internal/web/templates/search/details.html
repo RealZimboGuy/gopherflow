@@ -44,6 +44,18 @@
     </header>
 
     <main class="p-6 flex-grow">
+        {{- if .Error }}
+        <div class="mb-4 p-3 rounded bg-red-100 text-red-700">{{ .Error }}</div>
+        {{- end }}
+        {{- if .Archived }}
+        <div class="mb-4 p-4 rounded bg-amber-100 text-amber-800 flex items-center justify-between">
+            <span>Archived on {{ .ArchivedOn }} &mdash; read only</span>
+            <form id="restoreForm" method="post" action="/details/{{ .Workflow.ID }}/restore"
+                  onsubmit="return confirm('Restore this workflow to the active tables?');">
+                <button type="submit" class="bg-cyan-600 text-white px-4 py-2 rounded hover:bg-cyan-700">Restore to active</button>
+            </form>
+        </div>
+        {{- end }}
         <div class="pb-6">
             <section class="bg-white rounded shadow-md p-6">
                 <table class="min-w-full bg-white border border-gray-200">
@@ -102,7 +114,7 @@
                         <td class="px-4 py-2 text-gray-800">
                             {{- range $index, $child := .ChildWorkflows }}
                             {{- if $index }}&nbsp;&nbsp;{{- end }}
-                            <a href="/details/{{ $child.ID }}" class="text-blue-600 hover:text-blue-800 hover:underline">{{ $child.ID }}</a>
+                            <a href="/details/{{ $child.ID }}" class="text-blue-600 hover:text-blue-800 hover:underline">{{ $child.ID }}</a>{{ if $child.Archived }} <span data-archived-child class="px-2 py-0.5 text-xs rounded bg-amber-100 text-amber-800">Archived</span>{{ end }}
                             {{- end }}
                         </td>
                     </tr>
@@ -113,6 +125,7 @@
         </div>
         <div class="grid grid-cols-[0.4fr_0.6fr] gap-2">
             <div class="space-y-2">
+                {{- if not .Archived }}
                 <section class="bg-white rounded shadow-md p-6">
                     <h2 class="text-lg font-semibold mb-2">Update State</h2>
                     <form id="updateStateForm" class="space-y-3">
@@ -155,6 +168,7 @@
                         </div>
                     </div>
                 </section>
+                {{- end }}
                 <section class="bg-white rounded shadow-md p-6">
                     <h2>Flow Diagram</h2>
                     <pre class="mermaid">{{ .WorkflowDefinition.FlowChartAnnotated }}</pre>
@@ -170,9 +184,13 @@
                     <div class="border-b border-gray-200 mb-4 flex gap-4">
                         <button id="tab-btn-actions" class="px-3 py-2 text-sm font-medium border-b-2 border-cyan-600 text-cyan-600" onclick="wfShowTab('actions')">Actions</button>
                         <button id="tab-btn-statevars" class="px-3 py-2 text-sm font-medium text-gray-600 hover:text-cyan-600" onclick="wfShowTab('statevars')">StateVars</button>
+                        {{- if not .Archived }}
                         <button id="tab-btn-updatevar" class="px-3 py-2 text-sm font-medium text-gray-600 hover:text-cyan-600" onclick="wfShowTab('updatevar')">Update State Var</button>
+                        {{- end }}
                     </div>
+                    {{- if not .Archived }}
                     <div id="updateStateScriptMount"></div>
+                    {{- end }}
 
                     <div id="tab-actions">
                         {{- if .Actions }}
@@ -226,6 +244,7 @@
                         {{- end }}
                     </div>
 
+                    {{- if not .Archived }}
                     <div id="tab-updatevar" class="hidden">
                         <form id="updateVarForm" class="space-y-3">
                             <div>
@@ -244,6 +263,7 @@
                         </form>
                     </div>
 
+                    {{- end }}
                     <script>
                         function wfShowTab(tab) {
                             var actions = document.getElementById('tab-actions');
@@ -252,13 +272,13 @@
                             var btnA = document.getElementById('tab-btn-actions');
                             var btnS = document.getElementById('tab-btn-statevars');
                             var btnU = document.getElementById('tab-btn-updatevar');
-                            if (!actions || !statevars || !updvar) return;
+                            if (!actions || !statevars) return;
                             actions.classList.add('hidden');
                             statevars.classList.add('hidden');
-                            updvar.classList.add('hidden');
+                            if (updvar) updvar.classList.add('hidden');
                             btnA.classList.remove('border-b-2','border-cyan-600','text-cyan-600');
                             btnS.classList.remove('border-b-2','border-cyan-600','text-cyan-600');
-                            btnU.classList.remove('border-b-2','border-cyan-600','text-cyan-600');
+                            if (btnU) btnU.classList.remove('border-b-2','border-cyan-600','text-cyan-600');
                             if (tab === 'actions') {
                                 actions.classList.remove('hidden');
                                 btnA.classList.add('border-b-2','border-cyan-600','text-cyan-600');
@@ -266,11 +286,13 @@
                                 statevars.classList.remove('hidden');
                                 btnS.classList.add('border-b-2','border-cyan-600','text-cyan-600');
                             } else {
+                                if (!updvar || !btnU) return;
                                 updvar.classList.remove('hidden');
                                 btnU.classList.add('border-b-2','border-cyan-600','text-cyan-600');
                             }
                         }
                     </script>
+                    {{- if not .Archived }}
                     <script>
                         (function(){
                             const form = document.getElementById('updateStateForm');
@@ -384,6 +406,7 @@
                             form?.addEventListener('submit', function(e){ e.preventDefault(); submitVar(); });
                         })();
                     </script>
+                    {{- end }}
                 </section>
             </div>
         </div>

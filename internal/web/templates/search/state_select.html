@@ -2,7 +2,7 @@
 <select id="state" name="state"
         class="p-2 border border-cyan-200 rounded disabled:bg-gray-100 disabled:text-gray-400"
         {{- if not .Enabled }} disabled title="Select a workflow type to filter by state"{{ end }}
-        hx-get="/search/results" hx-trigger="change" hx-target="#results" hx-include="#q,#status,#state,#workflowType,#executorGroup,#limit,#offset">
+        hx-get="/search/results" hx-trigger="change" hx-target="#results" hx-include="#q,#status,#state,#workflowType,#executorGroup,#archived,#limit,#offset">
     {{- if .Enabled }}
     <option value="">All states</option>
     {{- range .States }}

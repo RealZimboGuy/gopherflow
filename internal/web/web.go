@@ -6,11 +6,14 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/RealZimboGuy/gopherflow/internal/config"
 	"github.com/RealZimboGuy/gopherflow/internal/controllers"
 	"github.com/RealZimboGuy/gopherflow/internal/engine"
+	"github.com/RealZimboGuy/gopherflow/internal/repository"
+	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/core"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/models"
 
@@ -42,6 +45,7 @@ type searchResultsVM struct {
 	ExecutorGroup string
 	PrevOffset    int64
 	NextOffset    int64
+	Archived      bool
 }
 
 type searchPageData struct {
@@ -63,6 +67,7 @@ type workflowRow struct {
 	NextActivation string
 	Created        string
 	Modified       string
+	Archived       bool
 }
 
 func NewWebController(manager *engine.WorkflowManager, userRepo engine.UserRepo) *WebController {
@@ -153,6 +158,7 @@ func (wc *WebController) inProgressTopHandler(w http.ResponseWriter, r *http.Req
 				NextActivation: getNextActivationString(wf),
 				Created:        wf.Created.Local().Format("2006-01-02 15:04:05"),
 				Modified:       wf.Modified.Local().Format("2006-01-02 15:04:05"),
+				Archived:       wf.Archived.Valid,
 			})
 		}
 	}
@@ -195,6 +201,7 @@ func (wc *WebController) nextExecutionTopHandler(w http.ResponseWriter, r *http.
 				NextActivation: getNextActivationString(wf),
 				Created:        wf.Created.Local().Format("2006-01-02 15:04:05"),
 				Modified:       wf.Modified.Local().Format("2006-01-02 15:04:05"),
+				Archived:       wf.Archived.Valid,
 			})
 		}
 	}
@@ -284,19 +291,74 @@ func (wc *WebController) workflowDetailsHandler(w http.ResponseWriter, r *http.R
 		http.Error(w, "invalid id", http.StatusBadRequest)
 		return
 	}
+	wc.renderDetails(w, r, int64(id), "", http.StatusOK)
+}
 
-	wf, err := wc.manager.WorkflowRepo.FindByID(int64(id))
+// restoreHandler moves an archived workflow back to the live tables and redirects to its details page.
+func (wc *WebController) restoreHandler(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		slog.Error("Failed to get workflow", "id", id, "error", err)
+		http.Error(w, "invalid id", http.StatusBadRequest)
+		return
+	}
+	if wc.manager.ArchiveRepo == nil {
 		http.Error(w, "Workflow not found", http.StatusNotFound)
 		return
+	}
+	username := "unknown"
+	if u, ok := r.Context().Value(core.CtxKeyUsername).(string); ok && u != "" {
+		username = u
+	}
+	if err := wc.manager.ArchiveRepo.Restore(id, username); err != nil {
+		var inUse *repository.ExternalIDInUseError
+		switch {
+		case errors.Is(err, repository.ErrNotArchived):
+			http.Error(w, "Workflow not found", http.StatusNotFound)
+		case errors.As(err, &inUse):
+			wc.renderDetails(w, r, id, err.Error(), http.StatusConflict)
+		default:
+			slog.Error("Failed to restore workflow", "id", id, "error", err)
+			http.Error(w, "Failed to restore workflow", http.StatusInternalServerError)
+		}
+		return
+	}
+	wc.manager.Wakeup()
+	target := "/details/" + strconv.FormatInt(id, 10)
+	if r.Header.Get("HX-Request") == "true" {
+		w.Header().Set("HX-Redirect", target)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+// renderDetails renders the details page for a live workflow, falling back to the archive. errMsg, when
+// set, is shown as an error banner and status is the HTTP status used for the response.
+func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, wfID int64, errMsg string, status int) {
+	id := int(wfID)
+	var wf *domain.Workflow
+	var actions *[]domain.WorkflowAction
+	archived := false
+
+	wf, err := wc.manager.WorkflowRepo.FindByID(wfID)
+	if err == nil {
+		actions, _ = wc.manager.WorkflowActionRepo.FindAllByWorkflowID(wfID)
+	} else {
+		if wc.manager.ArchiveRepo != nil {
+			if awf, aerr := wc.manager.ArchiveRepo.FindArchivedByID(wfID); aerr == nil {
+				wf, archived = awf, true
+				actions, _ = wc.manager.ArchiveRepo.FindArchivedActions(wfID)
+			}
+		}
+		if wf == nil {
+			slog.Error("Failed to get workflow", "id", id, "error", err)
+			http.Error(w, "Workflow not found", http.StatusNotFound)
+			return
+		}
 	}
 
 	// Try to get the workflow definition; proceed with empty fields if not found
 	def, _ := wc.manager.GetWorkflowDefinitionByName(wf.WorkflowType)
-
-	// Load workflow actions for rendering
-	actions, _ := wc.manager.WorkflowActionRepo.FindAllByWorkflowID(int64(id))
 
 	type workflowVM struct {
 		ID               int64
@@ -310,6 +372,7 @@ func (wc *WebController) workflowDetailsHandler(w http.ResponseWriter, r *http.R
 		NextActivation   string
 		StartedAt        string
 		ParentWorkflowID sql.NullInt64
+		Archived         bool
 	}
 	// Format times safely
 	formatTS := func(t time.Time) string { return t.Local().Format("2006-01-02 15:04:05") }
@@ -332,6 +395,7 @@ func (wc *WebController) workflowDetailsHandler(w http.ResponseWriter, r *http.R
 		NextActivation:   nextAct,
 		StartedAt:        startedAt,
 		ParentWorkflowID: wf.ParentWorkflowID,
+		Archived:         archived,
 	}
 
 	type defVM struct {
@@ -391,6 +455,9 @@ func (wc *WebController) workflowDetailsHandler(w http.ResponseWriter, r *http.R
 		StateVars          map[string]string
 		States             []stateOption
 		ChildWorkflows     []workflowVM
+		Archived           bool
+		ArchivedOn         string
+		Error              string
 	}
 
 	// Build States options from workflow definition if available (fallback: current state only)
@@ -418,11 +485,13 @@ func (wc *WebController) workflowDetailsHandler(w http.ResponseWriter, r *http.R
 		dvm.FlowChartAnnotated = annotateFlowChart(dvm.FlowChart, path, nodeTypes)
 	}
 
-	// Fetch child workflows if any
+	// Fetch child workflows if any (live first, then archived)
 	var childWorkflowsVM []workflowVM
-	childWorkflows, err := wc.manager.WorkflowRepo.GetChildrenByParentID(wf.ID, false)
-	if err == nil && childWorkflows != nil && len(*childWorkflows) > 0 {
-		for _, child := range *childWorkflows {
+	addChildren := func(children *[]domain.Workflow, childArchived bool) {
+		if children == nil {
+			return
+		}
+		for _, child := range *children {
 			var childStarted string
 			if child.Started.Valid {
 				childStarted = formatTS(child.Started.Time)
@@ -441,7 +510,16 @@ func (wc *WebController) workflowDetailsHandler(w http.ResponseWriter, r *http.R
 				NextActivation:   getNextActivationString(child),
 				StartedAt:        childStarted,
 				ParentWorkflowID: child.ParentWorkflowID,
+				Archived:         childArchived,
 			})
+		}
+	}
+	if childWorkflows, err := wc.manager.WorkflowRepo.GetChildrenByParentID(wf.ID, false); err == nil {
+		addChildren(childWorkflows, false)
+	}
+	if wc.manager.ArchiveRepo != nil {
+		if archivedChildren, err := wc.manager.ArchiveRepo.FindArchivedChildren(wf.ID); err == nil {
+			addChildren(archivedChildren, true)
 		}
 	}
 
@@ -455,6 +533,11 @@ func (wc *WebController) workflowDetailsHandler(w http.ResponseWriter, r *http.R
 		StateVars:          stateVars,
 		States:             stateOptions,
 		ChildWorkflows:     childWorkflowsVM,
+		Archived:           archived,
+		Error:              errMsg,
+	}
+	if archived && wf.Archived.Valid {
+		data.ArchivedOn = formatTS(wf.Archived.Time)
 	}
 
 	// Full page render when not HTMX: include header/nav and wrap content so direct URL has full layout
@@ -477,6 +560,9 @@ func (wc *WebController) workflowDetailsHandler(w http.ResponseWriter, r *http.R
 		slog.Error("Failed to execute details page template", "error", err)
 		http.Error(w, "Template render error", http.StatusInternalServerError)
 		return
+	}
+	if status != http.StatusOK {
+		w.WriteHeader(status)
 	}
 	_, _ = w.Write(buf.Bytes())
 }
@@ -665,7 +751,10 @@ func (wc *WebController) searchResultsHandler(w http.ResponseWriter, r *http.Req
 		}
 	}
 
+	archived := r.URL.Query().Get("archived") == "1"
+
 	req := models.SearchWorkflowRequest{
+		Archived:      archived,
 		ID:            id,
 		ExternalID:    q,
 		BusinessKey:   q,
@@ -700,6 +789,7 @@ func (wc *WebController) searchResultsHandler(w http.ResponseWriter, r *http.Req
 				NextActivation: nextAct,
 				Created:        wf.Created.Local().Format("2006-01-02 15:04:05"),
 				Modified:       wf.Modified.Local().Format("2006-01-02 15:04:05"),
+				Archived:       wf.Archived.Valid,
 			})
 		}
 	}
@@ -722,6 +812,7 @@ func (wc *WebController) searchResultsHandler(w http.ResponseWriter, r *http.Req
 		ExecutorGroup: execGroup,
 		PrevOffset:    prevOffset,
 		NextOffset:    nextOffset,
+		Archived:      archived,
 	}
 
 	// Return only the results fragment

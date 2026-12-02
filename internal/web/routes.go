@@ -32,6 +32,7 @@ func (c *WebController) RegisterRoutes() {
 	http.HandleFunc("GET /search/results", c.RequireAuth(c.searchResultsHandler))
 	http.HandleFunc("GET /search/states", c.RequireAuth(c.searchStatesHandler))
 	http.HandleFunc("GET /details/{id}", c.RequireAuth(c.workflowDetailsHandler))
+	http.HandleFunc("POST /details/{id}/restore", c.RequireAuth(c.restoreHandler))
 	// Executors page
 	http.HandleFunc("GET /executors", c.RequireAuth(c.executorsHandler))
 	http.HandleFunc("GET /executors/live", c.RequireAuth(c.executorsLiveHandler))

@@ -38,10 +38,10 @@
                            hx-get="/search/results"
                            hx-trigger="load, keyup changed delay:300ms, search, refreshSearch from:body"
                            hx-target="#results"
-                           hx-include="#q,#status,#state,#workflowType,#executorGroup,#limit,#offset"
+                           hx-include="#q,#status,#state,#workflowType,#executorGroup,#archived,#limit,#offset"
                     />
                     <select id="status" name="status" class="p-2 border border-cyan-200 rounded" 
-                            hx-get="/search/results" hx-trigger="change" hx-target="#results" hx-include="#q,#status,#state,#workflowType,#executorGroup,#limit,#offset">
+                            hx-get="/search/results" hx-trigger="change" hx-target="#results" hx-include="#q,#status,#state,#workflowType,#executorGroup,#archived,#limit,#offset">
                         <option value="">Status</option>
                         <option>NEW</option>
                         <option>SCHEDULED</option>
@@ -61,8 +61,13 @@
                     </select>
                     {{ template "search_state_select" .StateSelect }}
                     <input id="executorGroup" name="executorGroup" type="text" placeholder="Executor Group" class="p-2 border border-cyan-200 rounded"
-                           hx-get="/search/results" hx-trigger="load, keyup changed delay:300ms" hx-target="#results" hx-include="#q,#status,#state,#workflowType,#executorGroup,#limit,#offset"/>
-                    <select id="limit" name="limit" class="p-2 border border-cyan-200 rounded" hx-get="/search/results" hx-trigger="change" hx-target="#results" hx-include="#q,#status,#state,#workflowType,#executorGroup,#limit,#offset">
+                           hx-get="/search/results" hx-trigger="load, keyup changed delay:300ms" hx-target="#results" hx-include="#q,#status,#state,#workflowType,#executorGroup,#archived,#limit,#offset"/>
+                    <label class="flex items-center gap-1 text-sm text-gray-700 whitespace-nowrap">
+                        <input id="archived" name="archived" type="checkbox" value="1"
+                               hx-get="/search/results" hx-trigger="change" hx-target="#results" hx-include="#q,#status,#state,#workflowType,#executorGroup,#archived,#limit,#offset"/>
+                        Search archived
+                    </label>
+                    <select id="limit" name="limit" class="p-2 border border-cyan-200 rounded" hx-get="/search/results" hx-trigger="change" hx-target="#results" hx-include="#q,#status,#state,#workflowType,#executorGroup,#archived,#limit,#offset">
                         <option value="20">20</option>
                         <option value="50" selected>50</option>
                         <option value="100">100</option>
