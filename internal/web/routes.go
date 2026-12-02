@@ -33,6 +33,7 @@ func (c *WebController) RegisterRoutes() {
 	http.HandleFunc("GET /details/{id}", c.RequireAuth(c.workflowDetailsHandler))
 	// Executors page
 	http.HandleFunc("GET /executors", c.RequireAuth(c.executorsHandler))
+	http.HandleFunc("GET /executors/live", c.RequireAuth(c.executorsLiveHandler))
 	// Full page list of definitions
 	http.HandleFunc("GET /definitions", c.RequireAuth(c.definitionsHandler))
 	// Detail fragment; support both /definitions/{name} and /definitions/{group}/{name}

@@ -31,30 +31,10 @@
         </header>
 
         <main class="p-6 flex-grow">
-            <section class="bg-white rounded shadow-md p-6">
-                <table class="min-w-full bg-white border border-gray-200">
-                    <thead class="bg-sky-50 border-b border-gray-200">
-                    <tr>
-                        <th class="text-left px-4 py-2 text-gray-600 font-medium">ID</th>
-                        <th class="text-left px-4 py-2 text-gray-600 font-medium">Group</th>
-                        <th class="text-left px-4 py-2 text-gray-600 font-medium">Host</th>
-                        <th class="text-left px-4 py-2 text-gray-600 font-medium">Started At</th>
-                        <th class="text-left px-4 py-2 text-gray-600 font-medium">Last Alive</th>
-                    </tr>
-                    </thead>
-                    <tbody>
-
-                    {{- range .Executors }}
-                    <tr class="border-b text-gray-800 hover:bg-cyan-600 hover:text-white {{ .CssClass }}">
-                        <td class="px-4 py-2 ">{{ .ID }}</td>
-                        <td class="px-4 py-2 ">{{ .Group }}</td>
-                        <td class="px-4 py-2 ">{{ .Host }}</td>
-                        <td class="px-4 py-2 ">{{ .StartedAt }}</td>
-                        <td class="px-4 py-2 ">{{ .LastAlive }}</td>
-                    </tr>
-                    {{- end }}
-                    </tbody>
-                </table>
+            <section
+                    hx-get="/executors/live"
+                    hx-trigger="load, every 15s"
+                    hx-indicator="#spinner">
             </section>
         </main>
     </div>

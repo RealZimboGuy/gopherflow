@@ -31,8 +31,8 @@ func TestHandlersReportAnErrorWhenTheDatabaseIsUnavailable(t *testing.T) {
 		"definitions": func(c *WebController, w http.ResponseWriter, r *http.Request) {
 			c.definitionsHandler(w, r)
 		},
-		"executors": func(c *WebController, w http.ResponseWriter, r *http.Request) {
-			c.executorsHandler(w, r)
+		"executors live": func(c *WebController, w http.ResponseWriter, r *http.Request) {
+			c.executorsLiveHandler(w, r)
 		},
 		"users": func(c *WebController, w http.ResponseWriter, r *http.Request) {
 			c.usersHandler(w, r)

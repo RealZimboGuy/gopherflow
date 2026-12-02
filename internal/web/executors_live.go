@@ -4,12 +4,118 @@ import (
 	"database/sql"
 	"fmt"
 	"html/template"
+	"log/slog"
+	"net/http"
 	"sort"
 	"strconv"
 	"time"
 
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
 )
+
+const (
+	executorsLookback   = 48 * time.Hour
+	statsLookback       = 60 * time.Minute
+	statsLookbackMargin = time.Minute
+	maxExecutingRows    = 200
+)
+
+// executorsHandler renders the page shell; the cards load from /executors/live.
+func (wc *WebController) executorsHandler(w http.ResponseWriter, r *http.Request) {
+	data := struct {
+		Title       string
+		CurrentPath string
+	}{Title: "Executors", CurrentPath: r.URL.Path}
+	tmpl, err := template.New("").Funcs(template.FuncMap{"hasPrefix": hasPrefix}).ParseFS(
+		templatesFS,
+		"templates/fragments/header.html",
+		"templates/fragments/nav.html",
+		"templates/executors/executors.html",
+	)
+	if err != nil {
+		slog.Error("Failed to parse executors template", "error", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := tmpl.ExecuteTemplate(w, "executors", data); err != nil {
+		slog.Error("Failed to execute executors template", "error", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+}
+
+// executorsLiveHandler renders the auto-refreshing node cards fragment.
+func (wc *WebController) executorsLiveHandler(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	in := executorsLiveInput{Now: now}
+
+	execs, err := wc.manager.ListExecutorsActiveSince(now.Add(-executorsLookback))
+	if err != nil {
+		slog.Error("Failed to list executors", "error", err)
+		http.Error(w, "Failed to load executors", http.StatusInternalServerError)
+		return
+	}
+	in.Executors = execs
+
+	var statIDs, liveIDs, stoppedIDs []int64
+	for _, e := range execs {
+		if now.Sub(e.LastActive) < liveWindow {
+			liveIDs = append(liveIDs, e.ID)
+		} else {
+			stoppedIDs = append(stoppedIDs, e.ID)
+		}
+		if !e.LastActive.Before(now.Add(-(statsLookback + statsLookbackMargin))) {
+			statIDs = append(statIDs, e.ID)
+		}
+	}
+
+	if len(statIDs) > 0 {
+		if in.Stats, err = wc.manager.ExecutorStatsSince(statIDs, now.Add(-statsLookback)); err != nil {
+			slog.Error("Failed to load executor stats", "error", err)
+			http.Error(w, "Failed to load executor stats", http.StatusInternalServerError)
+			return
+		}
+	}
+	if len(liveIDs) > 0 {
+		executing, err := wc.manager.ExecutingByExecutors(liveIDs, maxExecutingRows)
+		if err != nil {
+			slog.Error("Failed to load executing workflows", "error", err)
+			http.Error(w, "Failed to load executing workflows", http.StatusInternalServerError)
+			return
+		}
+		if executing != nil {
+			in.Executing = *executing
+		}
+	}
+	if len(stoppedIDs) > 0 {
+		if in.RunTotals, err = wc.manager.ExecutorRunTotals(stoppedIDs); err != nil {
+			slog.Error("Failed to load executor run totals", "error", err)
+			http.Error(w, "Failed to load executor run totals", http.StatusInternalServerError)
+			return
+		}
+	}
+	if in.OverdueCount, in.OverdueOldest, err = wc.manager.OverdueSummary(); err != nil {
+		slog.Error("Failed to load overdue summary", "error", err)
+		http.Error(w, "Failed to load overdue summary", http.StatusInternalServerError)
+		return
+	}
+
+	funcs := template.FuncMap{
+		"sub":      func(a, b int) int { return a - b },
+		"clampPct": func(v int) int { return clampInt(v, 0, 100) },
+	}
+	tmpl, err := template.New("").Funcs(funcs).ParseFS(templatesFS, "templates/executors/live.html")
+	if err != nil {
+		slog.Error("Failed to parse executors live template", "error", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := tmpl.ExecuteTemplate(w, "executors_live", buildExecutorsLiveVM(in)); err != nil {
+		slog.Error("Failed to execute executors live template", "error", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+}
 
 // executorsLiveInput is the data the executors page loads from the database.
 type executorsLiveInput struct {
@@ -232,7 +338,7 @@ func clampInt(v, lo, hi int) int {
 	return v
 }
 
-// agoText mirrors friendlyTimeAgo but takes the elapsed time, keeping callers pure.
+// agoText renders an elapsed time as "12s ago"; friendlyTimeAgo delegates to it.
 func agoText(d time.Duration) string {
 	if d < 0 {
 		d = 0

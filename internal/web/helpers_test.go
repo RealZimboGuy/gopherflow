@@ -43,29 +43,6 @@ func TestFriendlyTimeAgoClampsFutureTimes(t *testing.T) {
 	}
 }
 
-func TestStatusCssClass(t *testing.T) {
-	now := time.Now()
-
-	tests := []struct {
-		name string
-		last time.Time
-		want string
-	}{
-		{"fresh heartbeat is green", now.Add(-30 * time.Second), "bg-green-300"},
-		{"just under two minutes is green", now.Add(-119 * time.Second), "bg-green-300"},
-		{"stale heartbeat is amber", now.Add(-5 * time.Minute), "bg-amber-200"},
-		{"just under ten minutes is amber", now.Add(-9 * time.Minute), "bg-amber-200"},
-		{"dead heartbeat is grey", now.Add(-30 * time.Minute), "bg-gray-200"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := statusCssClass(tt.last); got != tt.want {
-				t.Errorf("statusCssClass = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestHasPrefix(t *testing.T) {
 	tests := []struct {
 		s, prefix string

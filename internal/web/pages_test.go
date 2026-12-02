@@ -97,21 +97,6 @@ func TestSettingsHandler(t *testing.T) {
 	assertRendered(t, w)
 }
 
-func TestExecutorsHandler(t *testing.T) {
-	tw := newTestWeb(t)
-
-	if _, err := tw.Execs.Save(&domain.Executor{Name: "worker-web"}); err != nil {
-		t.Fatalf("seed executor: %v", err)
-	}
-
-	req := httptest.NewRequest(http.MethodGet, "/executors", nil)
-	w := httptest.NewRecorder()
-
-	tw.Ctrl.executorsHandler(w, req)
-
-	assertRendered(t, w, "worker-web")
-}
-
 func TestDefinitionsHandler(t *testing.T) {
 	tw := newTestWeb(t)
 	tw.seedDefinition(t, "DemoWorkflow")

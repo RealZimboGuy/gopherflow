@@ -582,44 +582,8 @@ func (wc *WebController) definitionByNameHandler(w http.ResponseWriter, r *http.
 	}
 }
 
-// ExecutorModel maps executor info for the view.
-type ExecutorModel struct {
-	ID        int64
-	Group     string
-	Host      string
-	StartedAt string
-	LastAlive string
-	CssClass  string
-}
-
 func friendlyTimeAgo(since time.Time) string {
-	// Interpret the given timestamp as local
-
-	d := time.Since(since)
-	if d < 0 {
-		d = 0
-	}
-
-	if d < time.Minute {
-		return fmt.Sprintf("%ds ago", int(d.Seconds()))
-	}
-	if d < time.Hour {
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
-	}
-	if d < 24*time.Hour {
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
-	}
-	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
-}
-
-func statusCssClass(last time.Time) string {
-	mins := time.Since(last).Minutes()
-	if mins < 2 {
-		return "bg-green-300"
-	} else if mins < 10 {
-		return "bg-amber-200"
-	}
-	return "bg-gray-200"
+	return agoText(time.Since(since))
 }
 
 func (wc *WebController) searchPageHandler(w http.ResponseWriter, r *http.Request) {
@@ -806,51 +770,6 @@ func getNextActivationString(wf domain.Workflow) string {
 	return nextAct
 }
 
-func (wc *WebController) executorsHandler(w http.ResponseWriter, r *http.Request) {
-	execs, err := wc.manager.ListExecutors(50)
-	if err != nil {
-		slog.Error("Failed to list executors", "error", err)
-		http.Error(w, "Failed to load executors", http.StatusInternalServerError)
-		return
-	}
-	models := make([]ExecutorModel, 0, len(execs))
-	for _, e := range execs {
-		models = append(models, ExecutorModel{
-			ID:        e.ID,
-			Group:     "default", // grouping not modeled yet
-			Host:      e.Name,
-			StartedAt: e.Started.Local().Format("2006-01-02 15:04:05"),
-			LastAlive: friendlyTimeAgo(e.LastActive.Local()),
-			CssClass:  statusCssClass(e.LastActive.Local()),
-		})
-	}
-	data := struct {
-		Title       string
-		CurrentPath string
-		Executors   []ExecutorModel
-	}{
-		Title:       "Executors",
-		CurrentPath: r.URL.Path,
-		Executors:   models,
-	}
-	tmpl, err := template.New("").Funcs(template.FuncMap{"hasPrefix": hasPrefix}).ParseFS(
-		templatesFS,
-		"templates/fragments/header.html",
-		"templates/fragments/nav.html",
-		"templates/executors/executors.html",
-	)
-	if err != nil {
-		slog.Error("Failed to parse executors template", "error", err)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if err := tmpl.ExecuteTemplate(w, "executors", data); err != nil {
-		slog.Error("Failed to execute executors template", "error", err)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-}
-
 // settingsHandler renders the Settings page with key/value pairs from system settings
 func (wc *WebController) settingsHandler(w http.ResponseWriter, r *http.Request) {
 	// Prepare list of keys from config
@@ -864,6 +783,8 @@ func (wc *WebController) settingsHandler(w http.ResponseWriter, r *http.Request)
 		{Key: "GFLOW_ENGINE_BATCH_SIZE", Value: config.GetSystemSettingString(config.ENGINE_BATCH_SIZE)},
 		{Key: "GFLOW_ENGINE_EXECUTOR_GROUP", Value: config.GetSystemSettingString(config.ENGINE_EXECUTOR_GROUP)},
 		{Key: "GFLOW_ENGINE_EXECUTOR_SIZE", Value: config.GetSystemSettingString(config.ENGINE_EXECUTOR_SIZE)},
+		{Key: "GFLOW_ENGINE_STATS_RETENTION_DAYS", Value: config.GetSystemSettingString(config.ENGINE_STATS_RETENTION_DAYS)},
+		{Key: "GFLOW_ENGINE_STATS_FLUSH_INTERVAL", Value: config.GetSystemSettingString(config.ENGINE_STATS_FLUSH_INTERVAL)},
 		{Key: "GFLOW_WEB_SESSION_EXPIRY_HOURS", Value: config.GetSystemSettingString(config.WEB_SESSION_EXPIRY_HOURS)},
 	}
 	data := struct {
