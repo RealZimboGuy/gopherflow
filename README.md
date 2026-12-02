@@ -159,6 +159,7 @@ report.
 | `GFLOW_ENGINE_STATS_FLUSH_INTERVAL` | `60s` | How often each node writes an `executor_stats` row (a Go duration, `1s` to `60s`) |
 | `GFLOW_ENGINE_STATS_RETENTION_DAYS` | `7` | How many days of `executor_stats` rows to keep |
 | `EXECUTOR_NAME` | hostname | The name this node registers under |
+| `GFLOW_MAINTENANCE_ENABLED` | `true` | Create the maintenance instance on start. When `false` nothing is created; an instance that already exists is left alone, so stop it from the console |
 
 Upgrading from a release without this page adds a schema migration. Upgrade
 every node together: a node still on the old version will refuse to start once
@@ -217,11 +218,16 @@ off (for the interval and batch size it means "use the default").
 | `maxActionsPerWorkflow` | `1000` | Newest action rows kept per live workflow (`0` = off) |
 
 A value that is not a non-negative integer turns that step off for the run and
-is reported in the run's action. Day counts above 36500 are rejected.
+is reported in the run's action. Limits: day values above 36500 are rejected,
+so that step is skipped for the run and reported in the run's action;
+`runIntervalMinutes` above 525600 falls back to 60; `maxActionsPerWorkflow`
+above 1000000 switches trimming off for the run; `batchSize` above 500 is
+treated as 500.
 
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `GFLOW_MAINTENANCE_ENABLED` | `true` | Create the maintenance instance on start. When `false` nothing is created; an instance that already exists is left alone, so stop it from the console |
+`GFLOW_MAINTENANCE_ENABLED` (default `true`, see the settings table above)
+controls whether the instance is created on start. When `false` nothing is
+created, and an instance that already exists is left alone, so stop it from the
+console.
 
 **Reading the archive.** Search can look in the archive (the "Search archived"
 checkbox, or `"archived": true` in `POST /api/workflows/search`).
@@ -239,8 +245,9 @@ external ID). The workflow and its actions return to the live tables with their
 original IDs, `modified` is set to now so the next run does not archive it
 again, and a `RESTORED` action records who did it. Status, state and state
 variables are unchanged; move it on with the normal controls. An archived parent
-is restored with it, since the live table needs it; children stay in the
-archive.
+is restored with it (and its parent, and so on), since the live table needs it;
+if the parent no longer exists anywhere, the workflow is restored without the
+parent link. Children stay in the archive.
 
 **Upgrading.** The release adds migration 000005, which creates the two archive
 tables. On the first run, workflows that have been at rest for more than 30 days
