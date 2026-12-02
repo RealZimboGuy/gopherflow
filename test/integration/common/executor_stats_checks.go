@@ -77,28 +77,55 @@ func VerifyExecutorStats(t *testing.T, port int, db *sql.DB) {
 		}
 	}
 
-	// Heartbeat round trip.
-	hb := time.Now().UTC().Truncate(time.Second)
-	if err := executorRepo.UpdateHeartbeat(exec.ID, hb, 3, 7); err != nil {
+	// Heartbeat round trip. Use a second executor row that no engine
+	// heartbeats, so nothing can overwrite the values between write and read.
+	startedAt := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Millisecond)
+	silent := &domain.Executor{
+		Name: "stats-check-silent", Started: startedAt, LastActive: startedAt,
+		Group: "stats-check-group", WorkerCount: 9, QueueCapacity: 11, Version: "v-test",
+	}
+	if _, err := executorRepo.Save(silent); err != nil {
+		t.Fatalf("Save silent executor: %v", err)
+	}
+	findSilent := func() *domain.Executor {
+		list, err := executorRepo.GetExecutorsActiveSince(time.Now().Add(-time.Hour))
+		if err != nil {
+			t.Fatalf("GetExecutorsActiveSince: %v", err)
+		}
+		for _, e := range list {
+			if e.ID == silent.ID {
+				return e
+			}
+		}
+		return nil
+	}
+	saved := findSilent()
+	if saved == nil {
+		t.Fatalf("saved executor %d missing from GetExecutorsActiveSince(1h)", silent.ID)
+	}
+	if saved.Name != silent.Name || saved.Group != "stats-check-group" || saved.WorkerCount != 9 ||
+		saved.QueueCapacity != 11 || saved.Version != "v-test" || saved.BusyWorkers != 0 || saved.QueueDepth != 0 {
+		t.Errorf("executor did not round-trip from Save: %+v", *saved)
+	}
+	if !saved.Started.Equal(startedAt) || !saved.LastActive.Equal(startedAt) {
+		t.Errorf("saved started/last_active = %v / %v, want %v", saved.Started, saved.LastActive, startedAt)
+	}
+	hb := time.Now().UTC().Truncate(time.Millisecond)
+	if err := executorRepo.UpdateHeartbeat(silent.ID, hb, 3, 7); err != nil {
 		t.Fatalf("UpdateHeartbeat: %v", err)
 	}
-	list, err := executorRepo.GetExecutorsActiveSince(time.Now().Add(-time.Hour))
-	if err != nil {
-		t.Fatalf("GetExecutorsActiveSince: %v", err)
+	beat := findSilent()
+	if beat == nil {
+		t.Fatalf("heartbeated executor %d missing from GetExecutorsActiveSince(1h)", silent.ID)
 	}
-	var found *domain.Executor
-	for _, e := range list {
-		if e.ID == exec.ID {
-			found = e
-		}
+	if beat.BusyWorkers != 3 || beat.QueueDepth != 7 {
+		t.Errorf("after UpdateHeartbeat busy/queue = %d/%d, want 3/7", beat.BusyWorkers, beat.QueueDepth)
 	}
-	// The engine's own heartbeat may overwrite the load figures between the
-	// write and the read, so only the timestamp is asserted exactly.
-	if found == nil {
-		t.Fatalf("executor %d missing from GetExecutorsActiveSince(1h)", exec.ID)
+	if !beat.LastActive.Equal(hb) {
+		t.Errorf("after UpdateHeartbeat last_active = %v, want %v", beat.LastActive, hb)
 	}
-	if found.LastActive.Before(hb.Add(-time.Second)) {
-		t.Errorf("last_active %v is older than the heartbeat written at %v", found.LastActive, hb)
+	if !beat.Started.Equal(startedAt) || beat.Group != "stats-check-group" || beat.WorkerCount != 9 {
+		t.Errorf("UpdateHeartbeat changed other columns: %+v", *beat)
 	}
 	if far, err := executorRepo.GetExecutorsActiveSince(time.Now().Add(time.Hour)); err != nil || len(far) != 0 {
 		t.Errorf("GetExecutorsActiveSince(future) = %d rows, err %v; want none", len(far), err)
@@ -144,7 +171,11 @@ func VerifyExecutorStats(t *testing.T, port int, db *sql.DB) {
 	if n != 1 {
 		t.Errorf("DeleteOlderThan deleted %d rows, want 1", n)
 	}
-	if after, _ := statsRepo.FindSince([]int64{exec.ID}, old.Add(-time.Minute)); len(after) == 0 || after[0].Bucket.Equal(old) {
+	after, err := statsRepo.FindSince([]int64{exec.ID}, old.Add(-time.Minute))
+	if err != nil {
+		t.Fatalf("FindSince after delete: %v", err)
+	}
+	if len(after) == 0 || after[0].Bucket.Equal(old) {
 		t.Errorf("the old bucket should be gone, got %+v", after)
 	}
 
