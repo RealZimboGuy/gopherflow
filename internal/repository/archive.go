@@ -102,7 +102,7 @@ func (r *ArchiveRepository) moveToArchive(ids []int64, cutoff time.Time) (int, e
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // no-op after Commit; on an error path the original error is what matters
 
 	cutoffStr := formatDateInDatabase(cutoff)
 	atRest := atRestList()
@@ -194,7 +194,7 @@ func (r *ArchiveRepository) DeleteArchivedBatch(executorGroup string, cutoff tim
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // no-op after Commit; on an error path the original error is what matters
 
 	in, args := inClause(ids, 1)
 	if _, err := tx.Exec(`DELETE FROM workflow_actions_archive WHERE workflow_id IN (`+in+`)`, args...); err != nil {
@@ -388,7 +388,7 @@ func (r *ArchiveRepository) Restore(id int64, username string) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }() // no-op after Commit; on an error path the original error is what matters
 
 	// 1. claim (lock) the requested row and each archived ancestor, collecting ancestors-first order.
 	var chain []domain.Workflow // requested first, then its ancestors
