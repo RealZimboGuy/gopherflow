@@ -46,4 +46,6 @@ type WorkflowApiResponse struct {
 	BusinessKey    string            `json:"businessKey"`
 	State          string            `json:"state"`
 	StateVars      map[string]string `json:"stateVars,omitempty"`
+	Archived       bool              `json:"archived"`
+	ArchivedAt     *time.Time        `json:"archivedAt,omitempty"`
 }

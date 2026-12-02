@@ -29,6 +29,7 @@ type realController struct {
 	Workflow *repository.WorkflowRepository
 	Actions  *repository.WorkflowActionRepository
 	Defs     *repository.WorkflowDefinitionRepository
+	Archive  *repository.ArchiveRepository
 	DB       *sql.DB
 }
 
@@ -76,7 +77,11 @@ func newRealController(t *testing.T) *realController {
 	}
 	manager := engine.NewWorkflowManager(wfRepo, actionRepo, execRepo, repository.NewExecutorStatsRepository(db, clock), defRepo, &registry, clock)
 
+	archiveRepo := repository.NewArchiveRepository(db, clock)
+	manager.ArchiveRepo = archiveRepo
+
 	return &realController{
+		Archive:  archiveRepo,
 		Ctrl:     NewWorkflowsController(wfRepo, actionRepo, manager, userRepo),
 		Users:    userRepo,
 		Workflow: wfRepo,
@@ -139,4 +144,23 @@ func (w *testWorkflow) GetAllStates() []models.WorkflowState {
 		{Name: "Review", StateType: models.StateNormal},
 		{Name: "Finish", StateType: models.StateEnd},
 	}
+}
+
+// seedArchivedWorkflow inserts a finished, old workflow with one action and archives it.
+func (rc *realController) seedArchivedWorkflow(t *testing.T, externalID string) int64 {
+	t.Helper()
+	old := time.Now().Add(-90 * 24 * time.Hour).UTC()
+	id := rc.seedWorkflow(t, externalID)
+	if _, err := rc.DB.Exec(`UPDATE workflow SET status = 'FINISHED', modified = ? WHERE id = ?`,
+		old.Format("2006-01-02 15:04:05.000"), id); err != nil {
+		t.Fatalf("age workflow: %v", err)
+	}
+	if _, err := rc.Actions.Save(&domain.WorkflowAction{WorkflowID: id, Type: "LOG", Name: "Init", Text: "archived-entry"}); err != nil {
+		t.Fatalf("seed action: %v", err)
+	}
+	n, err := rc.Archive.ArchiveBatch("default", time.Now().Add(-30*24*time.Hour), 10)
+	if err != nil || n != 1 {
+		t.Fatalf("ArchiveBatch = %d, %v; want 1", n, err)
+	}
+	return id
 }

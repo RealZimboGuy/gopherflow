@@ -13,6 +13,8 @@ type ActionsController struct {
 	AuthController
 	WorkflowRepo       engine.WorkflowRepo
 	WorkflowActionRepo engine.WorkflowActionRepo
+	// ArchiveRepo, when set, serves actions of workflows that are no longer live.
+	ArchiveRepo engine.ArchiveRepo
 }
 
 func NewActionsController(workflowRepo engine.WorkflowRepo,
@@ -33,6 +35,18 @@ func (c *ActionsController) handleGetActionsForWorkflow(w http.ResponseWriter, r
 	if err != nil {
 		http.Error(w, "invalid id", http.StatusBadRequest)
 		return
+	}
+
+	// a workflow that is not live may be in the archive
+	if c.ArchiveRepo != nil {
+		if _, ferr := c.WorkflowRepo.FindByID(int64(id)); ferr != nil {
+			if archived, aerr := c.ArchiveRepo.FindArchivedActions(int64(id)); aerr == nil && archived != nil && len(*archived) > 0 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				json.NewEncoder(w).Encode(archived)
+				return
+			}
+		}
 	}
 
 	//if the external id is a duplicate, we return the existing workflow

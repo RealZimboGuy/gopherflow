@@ -11,6 +11,7 @@ func (c *WorkflowsController) RegisterRoutes() {
 	http.HandleFunc("/api/workflows/search", c.RequireAuth(c.handleSearchWorkflows))
 	http.HandleFunc("/api/definitions", c.RequireAuth(c.handleListWorkflowDefinitions))
 	http.HandleFunc("/api/definitions/{name}", c.RequireAuth(c.handleGetWorkflowDefinitionByName))
+	http.HandleFunc("POST /api/workflows/{id}/restore", c.RequireAuth(c.handleRestoreWorkflow))
 	http.HandleFunc("POST /api/workflows/{id}/state", c.RequireAuth(c.handleUpdateWorkflowState))
 	http.HandleFunc("POST /api/workflows/{id}/stateAndWait", c.RequireAuth(c.handleUpdateWorkflowStateAndWait))
 	http.HandleFunc("POST /api/workflows/{id}/statevars", c.RequireAuth(c.handleUpdateStateVar))

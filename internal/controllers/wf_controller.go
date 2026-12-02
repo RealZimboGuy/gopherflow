@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/RealZimboGuy/gopherflow/internal/engine"
+	"github.com/RealZimboGuy/gopherflow/internal/repository"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/core"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/models"
@@ -53,7 +54,13 @@ func (c *WorkflowsController) handleGetWorkflowById(w http.ResponseWriter, r *ht
 
 	id64 := int64(id)
 	result, err := c.WorkflowManager.WorkflowRepo.FindByID(id64)
-	if err != nil {
+	if err != nil && c.WorkflowManager.ArchiveRepo != nil {
+		// not live: fall back to the archive
+		if archived, aerr := c.WorkflowManager.ArchiveRepo.FindArchivedByID(id64); aerr == nil && archived != nil {
+			result, err = archived, nil
+		}
+	}
+	if err != nil || result == nil {
 		http.Error(w, "workflow not found", http.StatusNotFound)
 		return
 	}
@@ -304,6 +311,11 @@ func mapWorkflowToApiWorkflow(result *domain.Workflow, id int64) models.Workflow
 		State:         result.State,
 		StateVars:     stateVars,
 	}
+	if result.Archived.Valid {
+		apiResult.Archived = true
+		at := result.Archived.Time
+		apiResult.ArchivedAt = &at
+	}
 	return apiResult
 }
 
@@ -351,6 +363,50 @@ func (c *WorkflowsController) handleSearchWorkflows(w http.ResponseWriter, r *ht
 		return
 	}
 
+}
+
+// handleRestoreWorkflow moves an archived workflow (and its actions and archived children) back to the live tables.
+func (c *WorkflowsController) handleRestoreWorkflow(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "id is an integer", http.StatusBadRequest)
+		return
+	}
+	if c.WorkflowManager.ArchiveRepo == nil {
+		http.Error(w, "workflow not found", http.StatusNotFound)
+		return
+	}
+	username := "unknown"
+	if u, ok := r.Context().Value(core.CtxKeyUsername).(string); ok && u != "" {
+		username = u
+	}
+	if err := c.WorkflowManager.ArchiveRepo.Restore(id, username); err != nil {
+		var inUse *repository.ExternalIDInUseError
+		switch {
+		case errors.Is(err, repository.ErrNotArchived):
+			http.Error(w, "workflow not found", http.StatusNotFound)
+		case errors.As(err, &inUse):
+			http.Error(w, err.Error(), http.StatusConflict)
+		default:
+			slog.Error("Failed to restore workflow", "id", id, "error", err)
+			http.Error(w, "failed to restore workflow", http.StatusInternalServerError)
+		}
+		return
+	}
+	result, err := c.WorkflowManager.WorkflowRepo.FindByID(id)
+	if err != nil {
+		slog.Error("Failed to load restored workflow", "id", id, "error", err)
+		http.Error(w, "failed to load restored workflow", http.StatusInternalServerError)
+		return
+	}
+	c.WorkflowManager.Wakeup()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(mapWorkflowToApiWorkflow(result, id))
 }
 
 // handleUpdateWorkflowState updates the workflow's state and optionally next activation, with optimistic lock semantics

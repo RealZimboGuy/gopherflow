@@ -122,7 +122,9 @@ func SetupWithClock(registry map[string]func() core.Workflow, clock core.Clock) 
 	app.Manager.ArchiveRepo = app.Repos.Archive
 
 	controllers.NewWorkflowsController(app.Repos.Workflows, app.Repos.Actions, app.Manager, app.Repos.Users).RegisterRoutes()
-	controllers.NewActionsController(app.Repos.Workflows, app.Repos.Actions, app.Repos.Users).RegisterRoutes()
+	actionsCtrl := controllers.NewActionsController(app.Repos.Workflows, app.Repos.Actions, app.Repos.Users)
+	actionsCtrl.ArchiveRepo = app.Repos.Archive
+	actionsCtrl.RegisterRoutes()
 	controllers.NewExecutorsController(app.Repos.Executors, app.Repos.Users).RegisterRoutes()
 	controllers.NewUsersController(app.Repos.Users).RegisterRoutes()
 	controllers.NewHealthController(app.DB).RegisterRoutes()
