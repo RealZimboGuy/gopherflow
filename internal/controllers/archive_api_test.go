@@ -1,8 +1,13 @@
 package controllers
 
 import (
+	"database/sql"
+	"errors"
+	"time"
+
 	"context"
 	"encoding/json"
+	"github.com/RealZimboGuy/gopherflow/internal/engine"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -193,5 +198,146 @@ func TestUpdateStateOnArchivedWorkflowNotFound(t *testing.T) {
 	rc.Ctrl.handleUpdateWorkflowState(w, req)
 	if w.Code != http.StatusNotFound {
 		t.Errorf("status = %d, want 404", w.Code)
+	}
+}
+
+// fakeArchive overrides only the archive reads/restore the handlers use; other methods panic via the nil embed.
+type fakeArchive struct {
+	engine.ArchiveRepo
+	wf         *domain.Workflow
+	wfErr      error
+	actions    *[]domain.WorkflowAction
+	actionsErr error
+	restoreErr error
+	calls      int
+}
+
+func (f *fakeArchive) FindArchivedByID(id int64) (*domain.Workflow, error) {
+	f.calls++
+	return f.wf, f.wfErr
+}
+func (f *fakeArchive) FindArchivedActions(id int64) (*[]domain.WorkflowAction, error) {
+	f.calls++
+	return f.actions, f.actionsErr
+}
+func (f *fakeArchive) Restore(id int64, username string) error { return f.restoreErr }
+
+var errBoom = errors.New("boom")
+
+func fakeManager(wfRepo engine.WorkflowRepo, arch engine.ArchiveRepo) *engine.WorkflowManager {
+	return &engine.WorkflowManager{WorkflowRepo: wfRepo, ArchiveRepo: arch}
+}
+
+func TestGetWorkflowLiveLookupErrorIs500(t *testing.T) {
+	arch := &fakeArchive{wf: &domain.Workflow{ID: 5, Archived: sql.NullTime{Time: time.Now(), Valid: true}}}
+	c := &WorkflowsController{WorkflowManager: fakeManager(
+		&MockWorkflowRepo{FindByIDFunc: func(int64) (*domain.Workflow, error) { return nil, errBoom }}, arch)}
+	req := httptest.NewRequest(http.MethodGet, "/api/workflows/5", nil)
+	req.SetPathValue("id", "5")
+	w := httptest.NewRecorder()
+	c.handleGetWorkflowById(w, req)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", w.Code)
+	}
+	if strings.Contains(w.Body.String(), "archived") || arch.calls != 0 {
+		t.Errorf("must not consult or report the archive; body %s calls %d", w.Body.String(), arch.calls)
+	}
+}
+
+func TestGetWorkflowArchiveLookupErrorIs500(t *testing.T) {
+	arch := &fakeArchive{wfErr: errBoom}
+	c := &WorkflowsController{WorkflowManager: fakeManager(
+		&MockWorkflowRepo{FindByIDFunc: func(int64) (*domain.Workflow, error) { return nil, sql.ErrNoRows }}, arch)}
+	req := httptest.NewRequest(http.MethodGet, "/api/workflows/5", nil)
+	req.SetPathValue("id", "5")
+	w := httptest.NewRecorder()
+	c.handleGetWorkflowById(w, req)
+	if w.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", w.Code)
+	}
+}
+
+func TestGetActionsLiveWorkflowDoesNotTouchArchive(t *testing.T) {
+	arch := &fakeArchive{}
+	ac := NewActionsController(&MockWorkflowRepo{}, &MockWorkflowActionRepo{
+		FindAllByWorkflowIDFunc: func(id int64) (*[]domain.WorkflowAction, error) {
+			return &[]domain.WorkflowAction{{ID: 1, WorkflowID: id}}, nil
+		}}, &MockUserRepo{})
+	ac.ArchiveRepo = arch
+	req := httptest.NewRequest(http.MethodGet, "/api/actions/byWorkflowId/7", nil)
+	req.SetPathValue("id", "7")
+	w := httptest.NewRecorder()
+	ac.handleGetActionsForWorkflow(w, req)
+	if w.Code != http.StatusOK || arch.calls != 0 {
+		t.Errorf("status %d archive calls %d, want 200 and 0", w.Code, arch.calls)
+	}
+}
+
+func TestGetActionsArchivedWorkflowWithNoActionsIsEmptyList(t *testing.T) {
+	arch := &fakeArchive{actions: &[]domain.WorkflowAction{}}
+	ac := NewActionsController(
+		&MockWorkflowRepo{FindByIDFunc: func(int64) (*domain.Workflow, error) { return nil, sql.ErrNoRows }},
+		&MockWorkflowActionRepo{FindAllByWorkflowIDFunc: func(int64) (*[]domain.WorkflowAction, error) {
+			return &[]domain.WorkflowAction{}, nil
+		}}, &MockUserRepo{})
+	ac.ArchiveRepo = arch
+	req := httptest.NewRequest(http.MethodGet, "/api/actions/byWorkflowId/7", nil)
+	req.SetPathValue("id", "7")
+	w := httptest.NewRecorder()
+	ac.handleGetActionsForWorkflow(w, req)
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "[]" {
+		t.Errorf("status %d body %q, want 200 and []", w.Code, w.Body.String())
+	}
+}
+
+func TestGetActionsErrorsAre500(t *testing.T) {
+	noRows := &MockWorkflowRepo{FindByIDFunc: func(int64) (*domain.Workflow, error) { return nil, sql.ErrNoRows }}
+	dbErr := &MockWorkflowRepo{FindByIDFunc: func(int64) (*domain.Workflow, error) { return nil, errBoom }}
+	empty := &MockWorkflowActionRepo{FindAllByWorkflowIDFunc: func(int64) (*[]domain.WorkflowAction, error) {
+		return &[]domain.WorkflowAction{}, nil
+	}}
+	for name, tc := range map[string]struct {
+		wf   *MockWorkflowRepo
+		arch *fakeArchive
+	}{
+		"live lookup error":    {dbErr, &fakeArchive{actions: &[]domain.WorkflowAction{{ID: 1}}}},
+		"archive lookup error": {noRows, &fakeArchive{actionsErr: errBoom}},
+	} {
+		ac := NewActionsController(tc.wf, empty, &MockUserRepo{})
+		ac.ArchiveRepo = tc.arch
+		req := httptest.NewRequest(http.MethodGet, "/api/actions/byWorkflowId/7", nil)
+		req.SetPathValue("id", "7")
+		w := httptest.NewRecorder()
+		ac.handleGetActionsForWorkflow(w, req)
+		if w.Code != http.StatusInternalServerError {
+			t.Errorf("%s: status = %d, want 500", name, w.Code)
+		}
+	}
+}
+
+func TestRestoreNilArchiveRepoIs404(t *testing.T) {
+	c := &WorkflowsController{WorkflowManager: fakeManager(&MockWorkflowRepo{}, nil)}
+	req := httptest.NewRequest(http.MethodPost, "/api/workflows/5/restore", nil)
+	req.SetPathValue("id", "5")
+	w := httptest.NewRecorder()
+	c.handleRestoreWorkflow(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Errorf("status = %d, want 404", w.Code)
+	}
+}
+
+func TestRestoreCommittedButReloadFailsStill200(t *testing.T) {
+	c := &WorkflowsController{WorkflowManager: fakeManager(
+		&MockWorkflowRepo{FindByIDFunc: func(int64) (*domain.Workflow, error) { return nil, errBoom }}, &fakeArchive{})}
+	req := httptest.NewRequest(http.MethodPost, "/api/workflows/5/restore", nil)
+	req.SetPathValue("id", "5")
+	w := httptest.NewRecorder()
+	c.handleRestoreWorkflow(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body %s", w.Code, w.Body.String())
+	}
+	var got models.WorkflowApiResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.ID != 5 || got.Archived {
+		t.Errorf("body %s err %v, want id 5 archived false", w.Body.String(), err)
 	}
 }

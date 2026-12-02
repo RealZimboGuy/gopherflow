@@ -1,12 +1,15 @@
 package controllers
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
 
 	"github.com/RealZimboGuy/gopherflow/internal/engine"
+	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
 )
 
 type ActionsController struct {
@@ -37,25 +40,33 @@ func (c *ActionsController) handleGetActionsForWorkflow(w http.ResponseWriter, r
 		return
 	}
 
-	// a workflow that is not live may be in the archive
-	if c.ArchiveRepo != nil {
-		if _, ferr := c.WorkflowRepo.FindByID(int64(id)); ferr != nil {
-			if archived, aerr := c.ArchiveRepo.FindArchivedActions(int64(id)); aerr == nil && archived != nil && len(*archived) > 0 {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(archived)
-				return
-			}
-		}
-	}
-
-	//if the external id is a duplicate, we return the existing workflow
 	results, err := c.WorkflowActionRepo.FindAllByWorkflowID(int64(id))
 	if err != nil {
 		slog.Error("Failed to search workflows", "error", err)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
+	}
+	// no live actions: the workflow may be in the archive
+	if c.ArchiveRepo != nil && (results == nil || len(*results) == 0) {
+		_, ferr := c.WorkflowRepo.FindByID(int64(id))
+		if ferr != nil && !errors.Is(ferr, sql.ErrNoRows) {
+			slog.Error("Failed to look up workflow", "id", id, "error", ferr)
+			http.Error(w, "failed to load actions", http.StatusInternalServerError)
+			return
+		}
+		if errors.Is(ferr, sql.ErrNoRows) {
+			archived, aerr := c.ArchiveRepo.FindArchivedActions(int64(id))
+			if aerr != nil {
+				slog.Error("Failed to load archived actions", "id", id, "error", aerr)
+				http.Error(w, "failed to load actions", http.StatusInternalServerError)
+				return
+			}
+			if archived == nil {
+				archived = &[]domain.WorkflowAction{}
+			}
+			results = archived
+		}
 	}
 	if results != nil {
 

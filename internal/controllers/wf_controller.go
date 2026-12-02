@@ -54,13 +54,20 @@ func (c *WorkflowsController) handleGetWorkflowById(w http.ResponseWriter, r *ht
 
 	id64 := int64(id)
 	result, err := c.WorkflowManager.WorkflowRepo.FindByID(id64)
-	if err != nil && c.WorkflowManager.ArchiveRepo != nil {
+	if errors.Is(err, sql.ErrNoRows) && c.WorkflowManager.ArchiveRepo != nil {
 		// not live: fall back to the archive
-		if archived, aerr := c.WorkflowManager.ArchiveRepo.FindArchivedByID(id64); aerr == nil && archived != nil {
-			result, err = archived, nil
-		}
+		result, err = c.WorkflowManager.ArchiveRepo.FindArchivedByID(id64)
 	}
-	if err != nil || result == nil {
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "workflow not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		slog.Error("Failed to load workflow", "id", id64, "error", err)
+		http.Error(w, "failed to load workflow", http.StatusInternalServerError)
+		return
+	}
+	if result == nil {
 		http.Error(w, "workflow not found", http.StatusNotFound)
 		return
 	}
@@ -397,15 +404,16 @@ func (c *WorkflowsController) handleRestoreWorkflow(w http.ResponseWriter, r *ht
 		}
 		return
 	}
-	result, err := c.WorkflowManager.WorkflowRepo.FindByID(id)
-	if err != nil {
-		slog.Error("Failed to load restored workflow", "id", id, "error", err)
-		http.Error(w, "failed to load restored workflow", http.StatusInternalServerError)
-		return
-	}
 	c.WorkflowManager.Wakeup()
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
+	result, err := c.WorkflowManager.WorkflowRepo.FindByID(id)
+	if err != nil || result == nil {
+		// the restore is committed; do not misreport it as a failure
+		slog.Error("Failed to load restored workflow", "id", id, "error", err)
+		json.NewEncoder(w).Encode(models.WorkflowApiResponse{ID: id})
+		return
+	}
 	json.NewEncoder(w).Encode(mapWorkflowToApiWorkflow(result, id))
 }
 
