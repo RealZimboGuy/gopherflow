@@ -429,8 +429,9 @@ func (wm *WorkflowManager) pollAndRunWorkflows(ctx context.Context) {
 
 		if !exclusiveLock {
 			wm.unhold(wf.ID)
-			slog.InfoContext(ctx, "Unable to gain lock on workflow, possibly piced up by other executor", "business_key", wf.BusinessKey, "externalId", wf.ExternalID)
-			_, _ = wm.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: wm.executorID, ExecutionCount: 1, Type: "LOCK_FAILED", Name: "LOCK_FAILED", Text: "Failed to Acquier a lock on the workflow", DateTime: time.Now()})
+			// Normal with several nodes: another one claimed it first. Nothing is written to the
+			// workflow's history, which would cost an insert per lost claim.
+			slog.DebugContext(ctx, "Did not get the claim on workflow, another executor has it", "workflow_id", wf.ID, "business_key", wf.BusinessKey, "externalId", wf.ExternalID)
 			continue
 		}
 		_, _ = wm.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: wm.executorID, ExecutionCount: 1, Type: "SCHEDULED", Name: "SCHEDULED", Text: "Scheduled for Execution", DateTime: time.Now()})

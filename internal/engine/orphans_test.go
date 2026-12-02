@@ -104,3 +104,29 @@ func TestWorkerReportsEachFinishedRun(t *testing.T) {
 		t.Fatal("the worker did not report the finished run")
 	}
 }
+
+// Losing a claim to another node is normal with several nodes and must not write to the workflow's history.
+func TestPollWritesNoActionForALostClaim(t *testing.T) {
+	workflowQueue = make(chan core.Workflow, 10)
+	defer func() { close(workflowQueue) }()
+
+	var actions []string
+	repo := &MockWorkflowRepo{
+		FindPendingWorkflowsFunc: func(size int, executorGroup string) (*[]domain.Workflow, error) {
+			return &[]domain.Workflow{{ID: 1, WorkflowType: "MockWorkflow"}}, nil
+		},
+		MarkWorkflowAsScheduledForExecutionFunc: func(id int64, executorId int64, modified time.Time) bool { return false },
+	}
+	actionRepo := &MockWorkflowActionRepo{SaveFunc: func(a *domain.WorkflowAction) (int64, error) {
+		actions = append(actions, a.Type)
+		return 1, nil
+	}}
+	registry := map[string]func() core.Workflow{"MockWorkflow": func() core.Workflow { return &MockWorkflow{} }}
+	wm := NewWorkflowManager(repo, actionRepo, nil, nil, nil, &registry, nil)
+
+	wm.pollAndRunWorkflows(context.Background())
+
+	if len(actions) != 0 {
+		t.Errorf("a lost claim wrote actions %v, want none", actions)
+	}
+}
