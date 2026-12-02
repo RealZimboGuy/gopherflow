@@ -186,6 +186,37 @@ func TestBuildVMChartEndsAtLastCompleteMinute(t *testing.T) {
 	}
 }
 
+func TestBuildVMRunning(t *testing.T) {
+	e := vmExec(1, time.Second)
+	var wfs []domain.Workflow
+	for i := 0; i < 7; i++ {
+		wfs = append(wfs, domain.Workflow{
+			ID: int64(100 + i), WorkflowType: "wf", State: "S",
+			ExecutorID: sql.NullString{String: "1", Valid: true},
+			Modified:   vmNow.Add(-time.Duration(41+i) * time.Second),
+		})
+	}
+	// first in input is the newest; the oldest must come first in output.
+	n := buildExecutorsLiveVM(executorsLiveInput{Now: vmNow, Executors: []*domain.Executor{e}, Executing: wfs}).Nodes[0]
+	if len(n.Running) != 5 || n.MoreRunning != 2 {
+		t.Fatalf("running=%d more=%d", len(n.Running), n.MoreRunning)
+	}
+	if n.Running[0].ID != 106 || n.Running[0].InStep != "47s" {
+		t.Fatalf("first = %+v", n.Running[0])
+	}
+	if n.Running[4].InStep != "43s" {
+		t.Fatalf("last = %+v", n.Running[4])
+	}
+}
+
+func TestBuildVMEmpty(t *testing.T) {
+	vm := buildExecutorsLiveVM(executorsLiveInput{Now: vmNow})
+	if vm.LiveCount != 0 || len(vm.Nodes) != 0 || len(vm.Stopped) != 0 || vm.OverdueOldest != "" ||
+		vm.PeakTotal != 0 || vm.OverdueText != "0" {
+		t.Fatalf("%+v", vm)
+	}
+}
+
 func TestBuildVMOverdueCapped(t *testing.T) {
 	if got := buildExecutorsLiveVM(executorsLiveInput{Now: vmNow, OverdueCount: 10001}).OverdueText; got != "10000+" {
 		t.Errorf("10001 overdue: OverdueText = %q, want 10000+", got)
