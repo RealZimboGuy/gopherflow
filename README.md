@@ -163,7 +163,9 @@ report.
 
 Upgrading from a release without this page adds a schema migration. Upgrade
 every node together: a node still on the old version will refuse to start once
-the migration has run.
+the migration has run. Upgrade all nodes of an executor group together for a
+second reason: an older node that picks up the `gopherflowMaintenance` instance
+does not know the type.
 
 ### Search
 
@@ -229,6 +231,20 @@ controls whether the instance is created on start. When `false` nothing is
 created, and an instance that already exists is left alone, so stop it from the
 console.
 
+The first run happens one run interval (60 minutes by default) after the
+instance is first created, which gives you time to change the state variables or
+set them to `0` before anything is archived or trimmed. Catching up a large
+backlog takes many runs: each run stops after 60 seconds of work and resumes a
+minute later. Trimmed action rows are permanently deleted.
+
+If the maintenance instance ever ends at rest (an operator moves it to `Finish`,
+or it ends in ERROR), the next application start creates a new instance with the
+default variables. To switch a step off, set its variable to `0` rather than
+finishing the instance. To stop maintenance entirely, set
+`GFLOW_MAINTENANCE_ENABLED=false` and finish the instance. An application that
+registers its own workflow under the name `gopherflowMaintenance` gets no
+built-in instance.
+
 **Reading the archive.** Search can look in the archive (the "Search archived"
 checkbox, or `"archived": true` in `POST /api/workflows/search`).
 `GET /api/workflows/{id}` and `GET /api/actions/byWorkflowId/{id}` fall back to
@@ -240,8 +256,8 @@ one.
 
 **Restore.** The details page of an archived workflow has a "Restore to
 active" button, and `POST /api/workflows/{id}/restore` does the same (200, 404
-if the workflow is not archived, 409 if a live workflow already has its
-external ID). The workflow and its actions return to the live tables with their
+if the workflow is not archived, 409 if any workflow in the live
+tables already uses its external ID, whatever its type or status). The workflow and its actions return to the live tables with their
 original IDs, `modified` is set to now so the next run does not archive it
 again, and a `RESTORED` action records who did it. Status, state and state
 variables are unchanged; move it on with the normal controls. An archived parent
@@ -250,13 +266,18 @@ if the parent no longer exists anywhere, the workflow is restored without the
 parent link. Children stay in the archive.
 
 **Upgrading.** The release adds migration 000005, which creates the two archive
-tables. On the first run, workflows that have been at rest for more than 30 days
-move to the archive and workflows with more than 1000 action rows lose their
-oldest ones. Nothing is deleted from the archive for a year, because that age
+tables and adds an index on `workflow.parent_workflow_id` (on Postgres this
+briefly write-locks the `workflow` table while it builds). MySQL 8.0 or later is
+required for archiving: earlier versions can reuse an auto-increment id after a
+restart, which would collide with an archived row. The first run happens one run
+interval (60 minutes by default) after the instance is first created. On that
+run, workflows that have been at rest for more than 30 days move to the archive
+and workflows with more than 1000 action rows lose their oldest ones
+permanently. Nothing is deleted from the archive for a year, because that age
 counts from the moment of archiving. If you do not want this, set
 `GFLOW_MAINTENANCE_ENABLED=false` before upgrading, or change `archiveAfterDays`
 and `maxActionsPerWorkflow` on the maintenance instance (to `0` to turn them off)
-before it runs again.
+before the first run.
 
 ### Users and roles
 
@@ -285,8 +306,10 @@ In the console the role is a required choice and defaults to "Read only". In
 the API, `POST /api/users` takes `"role": "ADMIN"` or `"role": "READ_ONLY"`; if
 `role` is left out the user is created as `ADMIN`, so existing API clients keep
 working, and any other value is a `400`. `GET /api/users` and the Users tab show
-each user's role. GopherFlow will not let you delete, disable or demote the
-last enabled admin (the API answers `409`, the console shows the message).
+each user's role. The API can create and delete users; changing a role, disabling a user or
+changing an API key is done in the console. GopherFlow will not let you delete,
+disable or demote the last enabled admin (the API answers `409` to a delete, the
+console shows the message).
 
 **Upgrading.** The release adds migration 000006, which adds a `role` column to
 `users`. Every existing user, including the seeded `admin`, becomes an Admin, so
