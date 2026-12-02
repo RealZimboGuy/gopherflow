@@ -2,11 +2,13 @@ package repository
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/core"
+	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
 )
 
 // AtRestStatuses are the only statuses a workflow may be archived in.
@@ -260,4 +262,195 @@ func (r *ArchiveRepository) trimWorkflow(wfID int64, maxActions int) (int64, err
 		return 0, err
 	}
 	return n, tx.Commit()
+}
+
+// ErrNotArchived is returned by Restore when the workflow is not in the archive.
+var ErrNotArchived = errors.New("workflow is not in the archive")
+
+// ExternalIDInUseError is returned by Restore when a workflow being restored shares its type and
+// external id with a live (not at rest) workflow.
+type ExternalIDInUseError struct {
+	ExternalID string
+	WorkflowID int64
+}
+
+func (e *ExternalIDInUseError) Error() string {
+	return fmt.Sprintf("external id %q is in use by live workflow %d", e.ExternalID, e.WorkflowID)
+}
+
+type queryer interface {
+	QueryRow(query string, args ...interface{}) *sql.Row
+}
+
+const archivedWorkflowCols = workflowCols + `, archived`
+
+type rowScanner interface {
+	Scan(dest ...interface{}) error
+}
+
+func scanArchivedWorkflow(s rowScanner) (domain.Workflow, error) {
+	var wf domain.Workflow
+	err := s.Scan(&wf.ID, &wf.Status, &wf.ExecutionCount, &wf.RetryCount, &wf.Created, &wf.Modified,
+		&wf.NextActivation, &wf.Started, &wf.ExecutorID, &wf.ExecutorGroup, &wf.WorkflowType, &wf.ExternalID,
+		&wf.BusinessKey, &wf.State, &wf.StateVars, &wf.ParentWorkflowID, &wf.Archived)
+	return wf, err
+}
+
+// FindArchivedByID returns an archived workflow; sql.ErrNoRows when absent.
+func (r *ArchiveRepository) FindArchivedByID(id int64) (*domain.Workflow, error) {
+	wf, err := scanArchivedWorkflow(r.db.QueryRow(
+		`SELECT `+archivedWorkflowCols+` FROM workflow_archive WHERE id = `+placeholder(1), id))
+	if err != nil {
+		return nil, err
+	}
+	return &wf, nil
+}
+
+// FindArchivedActions returns the archived actions of a workflow, newest first (as the live query does).
+func (r *ArchiveRepository) FindArchivedActions(workflowID int64) (*[]domain.WorkflowAction, error) {
+	rows, err := r.db.Query(`SELECT id, workflow_id, executor_id, execution_count, retry_count, type, name, text, date_time
+		FROM workflow_actions_archive WHERE workflow_id = `+placeholder(1)+` ORDER BY id DESC`, workflowID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	actions := []domain.WorkflowAction{}
+	for rows.Next() {
+		var a domain.WorkflowAction
+		var executorID sql.NullInt64
+		if err := rows.Scan(&a.ID, &a.WorkflowID, &executorID, &a.ExecutionCount, &a.RetryCount,
+			&a.Type, &a.Name, &a.Text, &a.DateTime); err != nil {
+			return nil, err
+		}
+		a.ExecutorID = executorID.Int64
+		actions = append(actions, a)
+	}
+	return &actions, rows.Err()
+}
+
+// FindArchivedChildren returns the archived workflows whose parent is parentID.
+func (r *ArchiveRepository) FindArchivedChildren(parentID int64) (*[]domain.Workflow, error) {
+	rows, err := r.db.Query(`SELECT `+archivedWorkflowCols+` FROM workflow_archive WHERE parent_workflow_id = `+
+		placeholder(1)+` ORDER BY id ASC`, parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	children := []domain.Workflow{}
+	for rows.Next() {
+		wf, err := scanArchivedWorkflow(rows)
+		if err != nil {
+			return nil, err
+		}
+		children = append(children, wf)
+	}
+	return &children, rows.Err()
+}
+
+func lowestLiveID(q queryer, workflowType, externalID string) (int64, bool, error) {
+	var id int64
+	err := q.QueryRow(`SELECT id FROM workflow WHERE workflow_type = `+placeholder(1)+
+		` AND external_id = `+placeholder(2)+` AND status NOT IN (`+atRestList()+`) ORDER BY id ASC LIMIT 1`,
+		workflowType, externalID).Scan(&id)
+	if err == sql.ErrNoRows {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return id, true, nil
+}
+
+// LowestLiveID returns the smallest id of a not-at-rest workflow with this type and external id.
+func (r *ArchiveRepository) LowestLiveID(workflowType, externalID string) (id int64, found bool, err error) {
+	return lowestLiveID(r.db, workflowType, externalID)
+}
+
+// Restore moves the workflow, any archived ancestors, and their actions back to the live tables in one
+// transaction, sets modified = now on each restored workflow, and adds a RESTORED action to the
+// requested workflow. Returns ErrNotArchived or *ExternalIDInUseError when it cannot proceed.
+func (r *ArchiveRepository) Restore(id int64, username string) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// 1. claim (lock) the requested row and each archived ancestor, collecting ancestors-first order.
+	var chain []domain.Workflow // requested first, then its ancestors
+	cur := id
+	for {
+		if _, err := tx.Exec(`UPDATE workflow_archive SET archived = archived WHERE id = `+placeholder(1), cur); err != nil {
+			return err
+		}
+		wf, err := scanArchivedWorkflow(tx.QueryRow(
+			`SELECT `+archivedWorkflowCols+` FROM workflow_archive WHERE id = `+placeholder(1), cur))
+		if err == sql.ErrNoRows {
+			if len(chain) == 0 {
+				return ErrNotArchived
+			}
+			break // parent is live (or gone); nothing more to restore
+		}
+		if err != nil {
+			return err
+		}
+		chain = append(chain, wf)
+		if !wf.ParentWorkflowID.Valid {
+			break
+		}
+		cur = wf.ParentWorkflowID.Int64
+	}
+
+	// 2. refuse if any restored external id collides with a live workflow.
+	for _, wf := range chain {
+		if wf.ExternalID == "" {
+			continue
+		}
+		liveID, found, err := lowestLiveID(tx, wf.WorkflowType, wf.ExternalID)
+		if err != nil {
+			return err
+		}
+		if found {
+			return &ExternalIDInUseError{ExternalID: wf.ExternalID, WorkflowID: liveID}
+		}
+	}
+
+	// 3. copy ancestors before descendants (self-referencing foreign key), one workflow per statement.
+	selectCols := strings.Replace(workflowCols, "modified", nowFunc(r.clock), 1)
+	ids := make([]int64, len(chain))
+	for i := range chain {
+		wf := chain[len(chain)-1-i]
+		ids[i] = wf.ID
+		if _, err := tx.Exec(`INSERT INTO workflow (`+workflowCols+`) SELECT `+selectCols+
+			` FROM workflow_archive WHERE id = `+placeholder(1), wf.ID); err != nil {
+			return err
+		}
+	}
+	in, idArgs := inClause(ids, 1)
+	if _, err := tx.Exec(`INSERT INTO workflow_actions (`+actionCols+`) SELECT `+actionCols+
+		` FROM workflow_actions_archive WHERE workflow_id IN (`+in+`)`, idArgs...); err != nil {
+		return err
+	}
+
+	// 4. remove from the archive.
+	if _, err := tx.Exec(`DELETE FROM workflow_actions_archive WHERE workflow_id IN (`+in+`)`, idArgs...); err != nil {
+		return err
+	}
+	res, err := tx.Exec(`DELETE FROM workflow_archive WHERE id IN (`+in+`)`, idArgs...)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if int(n) != len(ids) {
+		return fmt.Errorf("restore: removed %d archive rows, expected %d", n, len(ids))
+	}
+
+	// 5. audit trail on the requested workflow.
+	if _, err := tx.Exec(`INSERT INTO workflow_actions (workflow_id, executor_id, execution_count, retry_count, type, name, text, date_time)
+		VALUES (`+placeholder(1)+`, 0, 0, 0, 'RESTORED', `+placeholder(2)+`, `+placeholder(3)+`, `+placeholder(4)+`)`,
+		id, chain[0].State, "Restored from archive by "+username, r.clock.Now()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

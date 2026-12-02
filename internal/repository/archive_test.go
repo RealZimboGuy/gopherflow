@@ -2,9 +2,12 @@ package repository
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/models"
 )
 
 const day = 24 * time.Hour
@@ -340,5 +343,195 @@ func TestArchiveBatchRollsBackOnFailure(t *testing.T) {
 	}
 	if c := count(t, db, `SELECT COUNT(*) FROM workflow_actions_archive`); c != 0 {
 		t.Fatal("actions leaked into archive")
+	}
+}
+
+// archiveAll archives everything older than 30 days.
+func archiveAll(t *testing.T, r *ArchiveRepository, clock *testClock, want int) {
+	t.Helper()
+	if n, err := r.ArchiveBatch("default", clock.Now().Add(-30*day), 100); err != nil || n != want {
+		t.Fatalf("ArchiveBatch = %d, %v; want %d", n, err, want)
+	}
+}
+
+func TestSearchArchived(t *testing.T) {
+	r, db, clock := newArchiveRepo(t)
+	wr := NewWorkflowRepository(db, clock)
+	id := insertWF(t, db, "FINISHED", "default", clock.Now().Add(-40*day), 0)
+	archiveAll(t, r, clock, 1)
+
+	live, err := wr.SearchWorkflows(models.SearchWorkflowRequest{Limit: 10})
+	if err != nil || len(*live) != 0 {
+		t.Fatalf("live search = %v, %v; want empty", live, err)
+	}
+	for name, req := range map[string]models.SearchWorkflowRequest{
+		"all":      {},
+		"type":     {WorkflowType: "T"},
+		"state":    {State: "End"},
+		"status":   {Status: "FINISHED"},
+		"external": {ExternalID: "ext"},
+		"id":       {ID: id},
+	} {
+		req.Archived, req.Limit = true, 10
+		got, err := wr.SearchWorkflows(req)
+		if err != nil || len(*got) != 1 {
+			t.Fatalf("%s: got %v, %v; want 1", name, got, err)
+		}
+		if (*got)[0].ID != id || !(*got)[0].Archived.Valid {
+			t.Fatalf("%s: wrong row %+v", name, (*got)[0])
+		}
+	}
+	got, _ := wr.SearchWorkflows(models.SearchWorkflowRequest{Archived: true, Status: "ERROR", Limit: 10})
+	if len(*got) != 0 {
+		t.Fatalf("status filter should exclude, got %d", len(*got))
+	}
+}
+
+func TestFindArchivedByIDAndActions(t *testing.T) {
+	r, db, clock := newArchiveRepo(t)
+	id := insertWF(t, db, "FINISHED", "default", clock.Now().Add(-40*day), 0)
+	insertActions(t, db, id, 3)
+	archiveAll(t, r, clock, 1)
+
+	wf, err := r.FindArchivedByID(id)
+	if err != nil || wf.ID != id || !wf.Archived.Valid || wf.Status != "FINISHED" {
+		t.Fatalf("FindArchivedByID = %+v, %v", wf, err)
+	}
+	if _, err := r.FindArchivedByID(id + 100); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("absent err = %v; want sql.ErrNoRows", err)
+	}
+	acts, err := r.FindArchivedActions(id)
+	if err != nil || len(*acts) != 3 {
+		t.Fatalf("FindArchivedActions = %v, %v", acts, err)
+	}
+	if (*acts)[0].ID < (*acts)[2].ID {
+		t.Fatalf("actions not newest first")
+	}
+}
+
+func TestFindArchivedChildren(t *testing.T) {
+	r, db, clock := newArchiveRepo(t)
+	old := clock.Now().Add(-40 * day)
+	parent := insertWF(t, db, "FINISHED", "default", old, 0)
+	c1 := insertWF(t, db, "FINISHED", "default", old, parent)
+	c2 := insertWF(t, db, "FINISHED", "default", old, parent)
+	insertWF(t, db, "FINISHED", "default", old, 0)
+	archiveAll(t, r, clock, 3) // children and the unrelated root; the parent waits for its children
+	archiveAll(t, r, clock, 1)
+
+	kids, err := r.FindArchivedChildren(parent)
+	if err != nil || len(*kids) != 2 || (*kids)[0].ID != c1 || (*kids)[1].ID != c2 {
+		t.Fatalf("FindArchivedChildren = %v, %v", kids, err)
+	}
+}
+
+func TestLowestLiveID(t *testing.T) {
+	r, db, clock := newArchiveRepo(t)
+	now := clock.Now()
+	insertWF(t, db, "FINISHED", "default", now, 0)
+	live1 := insertWF(t, db, "IN_PROGRESS", "default", now, 0)
+	insertWF(t, db, "NEW", "default", now, 0)
+
+	id, found, err := r.LowestLiveID("T", "ext")
+	if err != nil || !found || id != live1 {
+		t.Fatalf("LowestLiveID = %d, %v, %v; want %d", id, found, err, live1)
+	}
+	if _, found, _ := r.LowestLiveID("T", "nope"); found {
+		t.Fatalf("unexpected match")
+	}
+}
+
+func TestRestoreRoundTrip(t *testing.T) {
+	r, db, clock := newArchiveRepo(t)
+	id := insertWF(t, db, "FAILED", "default", clock.Now().Add(-40*day), 0)
+	insertActions(t, db, id, 2)
+	archiveAll(t, r, clock, 1)
+
+	if err := r.Restore(id, "alice"); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	var status, state string
+	var modified time.Time
+	if err := db.QueryRow(`SELECT status, state, modified FROM workflow WHERE id = ?`, id).Scan(&status, &state, &modified); err != nil {
+		t.Fatalf("live row: %v", err)
+	}
+	if status != "FAILED" {
+		t.Fatalf("status = %s", status)
+	}
+	if d := modified.Sub(clock.Now()); d < -time.Minute || d > time.Minute {
+		t.Fatalf("modified = %v, want about %v", modified, clock.Now())
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow_actions WHERE workflow_id = ?`, id); c != 3 {
+		t.Fatalf("actions = %d; want 3", c)
+	}
+	var name, text string
+	if err := db.QueryRow(`SELECT name, text FROM workflow_actions WHERE workflow_id = ? AND type = 'RESTORED'`, id).Scan(&name, &text); err != nil {
+		t.Fatalf("RESTORED action: %v", err)
+	}
+	if name != state || text != "Restored from archive by alice" {
+		t.Fatalf("RESTORED = %q / %q", name, text)
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow_archive`) + count(t, db, `SELECT COUNT(*) FROM workflow_actions_archive`); c != 0 {
+		t.Fatalf("archive not empty: %d", c)
+	}
+	if n, err := r.ArchiveBatch("default", clock.Now().Add(-30*day), 10); err != nil || n != 0 {
+		t.Fatalf("re-archive = %d, %v; want 0", n, err)
+	}
+}
+
+func TestRestoreRestoresArchivedParent(t *testing.T) {
+	r, db, clock := newArchiveRepo(t)
+	old := clock.Now().Add(-40 * day)
+	parent := insertWF(t, db, "FINISHED", "default", old, 0)
+	child := insertWF(t, db, "FINISHED", "default", old, parent)
+	sibling := insertWF(t, db, "FINISHED", "default", old, parent)
+	insertActions(t, db, parent, 1)
+	archiveAll(t, r, clock, 2)
+	archiveAll(t, r, clock, 1)
+
+	if err := r.Restore(child, "bob"); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow WHERE id IN (?, ?)`, parent, child); c != 2 {
+		t.Fatalf("live = %d; want parent and child", c)
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow_archive WHERE id = ?`, sibling); c != 1 {
+		t.Fatalf("sibling should stay archived")
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow_actions WHERE workflow_id = ?`, parent); c != 1 {
+		t.Fatalf("parent actions = %d; want 1 (no RESTORED row)", c)
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow_actions WHERE workflow_id = ? AND type = 'RESTORED'`, child); c != 1 {
+		t.Fatalf("child RESTORED rows = %d", c)
+	}
+}
+
+func TestRestoreRefusedWhenExternalIDLive(t *testing.T) {
+	r, db, clock := newArchiveRepo(t)
+	id := insertWF(t, db, "FINISHED", "default", clock.Now().Add(-40*day), 0)
+	archiveAll(t, r, clock, 1)
+	live := insertWF(t, db, "IN_PROGRESS", "default", clock.Now(), 0)
+
+	err := r.Restore(id, "carol")
+	var inUse *ExternalIDInUseError
+	if !errors.As(err, &inUse) || inUse.WorkflowID != live || inUse.ExternalID != "ext" {
+		t.Fatalf("err = %v; want ExternalIDInUseError for %d", err, live)
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow_archive WHERE id = ?`, id); c != 1 {
+		t.Fatalf("archive row moved despite refusal")
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow`); c != 1 {
+		t.Fatalf("live workflows = %d; want 1", c)
+	}
+}
+
+func TestRestoreNotArchived(t *testing.T) {
+	r, db, clock := newArchiveRepo(t)
+	id := insertWF(t, db, "FINISHED", "default", clock.Now(), 0)
+	if err := r.Restore(id, "dave"); !errors.Is(err, ErrNotArchived) {
+		t.Fatalf("err = %v; want ErrNotArchived", err)
+	}
+	if err := r.Restore(id+99, "dave"); !errors.Is(err, ErrNotArchived) {
+		t.Fatalf("err = %v; want ErrNotArchived", err)
 	}
 }

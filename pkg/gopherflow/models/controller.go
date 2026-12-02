@@ -15,6 +15,8 @@ type SearchWorkflowRequest struct {
 	Status        string `json:"status"`
 	Limit         int64  `json:"limit"`
 	Offset        int64  `json:"offset"`
+	// Archived searches the archive tables instead of the live ones.
+	Archived bool `json:"archived"`
 }
 
 // SearchWorkflowResponse is the result of a workflow search, carrying the

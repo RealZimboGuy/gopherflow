@@ -591,9 +591,14 @@ func (r *WorkflowRepository) SearchWorkflows(req models.SearchWorkflowRequest) (
 
 	whereClause, args := buildWhereClause(req)
 
+	table, cols := "workflow", ALL_COLUMNS
+	if req.Archived {
+		table, cols = "workflow_archive", ALL_COLUMNS+", archived "
+	}
+
 	query := `
-		SELECT ` + ALL_COLUMNS + `
-		FROM workflow
+		SELECT ` + cols + `
+		FROM ` + table + `
 		` + whereClause +
 		` ORDER BY id DESC
 	` + buildLimitsAndOffset(req)
@@ -607,7 +612,7 @@ func (r *WorkflowRepository) SearchWorkflows(req models.SearchWorkflowRequest) (
 	var workflows []domain.Workflow
 	for rows.Next() {
 		var wf domain.Workflow
-		err := rows.Scan(
+		dest := []interface{}{
 			&wf.ID,
 			&wf.Status,
 			&wf.ExecutionCount,
@@ -624,7 +629,11 @@ func (r *WorkflowRepository) SearchWorkflows(req models.SearchWorkflowRequest) (
 			&wf.State,
 			&wf.StateVars,
 			&wf.ParentWorkflowID,
-		)
+		}
+		if req.Archived {
+			dest = append(dest, &wf.Archived)
+		}
+		err := rows.Scan(dest...)
 		if err != nil {
 			return nil, err
 		}
