@@ -1,0 +1,265 @@
+package web
+
+import (
+	"database/sql"
+	"fmt"
+	"html/template"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
+)
+
+// executorsLiveInput is the data the executors page loads from the database.
+type executorsLiveInput struct {
+	Now           time.Time
+	Executors     []*domain.Executor    // heartbeat within the last 48h
+	Stats         []domain.ExecutorStat // last 60 minutes, any executor
+	Executing     []domain.Workflow     // EXECUTING on live executors, longest in step first
+	RunTotals     map[int64]int64       // lifetime runs, stopped executors
+	OverdueCount  int
+	OverdueOldest sql.NullTime
+}
+
+type executorsLiveVM struct {
+	LiveCount, RegisteredCount      int
+	BusyTotal, WorkerTotal, BusyPct int
+	RunsPerMin                      int
+	ThroughputSpark, ClusterChart   template.HTML
+	Errors15, Retries15, Repairs15  int
+	OverdueCount                    int
+	OverdueOldest                   string // "" when none, else e.g. "9s"
+	Nodes                           []nodeCardVM
+	Stopped                         []stoppedRowVM
+}
+
+type nodeCardVM struct {
+	ID                             int64
+	Name, Group, Version           string // "–" when unknown
+	Uptime, LastAlive              string
+	Busy, WorkerCount              int
+	Slots                          []bool // len == WorkerCount, true = busy, clamped
+	KnownCapacity, Hot             bool
+	Queue, QueueCapacity, QueuePct int // QueuePct clamped 0..100
+	RunsPerMin, ErrorsHour         int
+	Spark                          template.HTML
+	Running                        []runningRowVM // max 5
+	MoreRunning                    int
+}
+
+type runningRowVM struct {
+	ID                          int64
+	WorkflowType, State, InStep string
+}
+
+type stoppedRowVM struct {
+	ID                                      int64
+	Group, Name, Started, RanFor, LastAlive string
+	Runs                                    int64
+}
+
+const (
+	liveWindow      = 2 * time.Minute
+	statSlots       = 60
+	maxRunningRows  = 5
+	maxStoppedRows  = 50
+	sparkColor      = "#06b6d4"
+	unknownText     = "–"
+	stoppedTimeFmt  = "2006-01-02 15:04:05"
+	runsAverageSpan = 5 * time.Minute
+	problemSpan     = 15 * time.Minute
+)
+
+// buildExecutorsLiveVM turns already-loaded data into the page view model.
+// It is pure: the current time comes from in.Now.
+func buildExecutorsLiveVM(in executorsLiveInput) executorsLiveVM {
+	vm := executorsLiveVM{RegisteredCount: len(in.Executors), OverdueCount: in.OverdueCount}
+	if in.OverdueOldest.Valid {
+		vm.OverdueOldest = formatDuration(in.Now.Sub(in.OverdueOldest.Time))
+	}
+
+	var live, stopped []*domain.Executor
+	for _, e := range in.Executors {
+		if in.Now.Sub(e.LastActive) < liveWindow {
+			live = append(live, e)
+		} else {
+			stopped = append(stopped, e)
+		}
+	}
+	sort.SliceStable(live, func(i, j int) bool { return live[i].ID > live[j].ID })
+	sort.SliceStable(stopped, func(i, j int) bool { return stopped[i].ID > stopped[j].ID })
+	vm.LiveCount = len(live)
+
+	// Stats: cluster and per-executor series, 60 one-minute slots ending at the current minute.
+	curMin := in.Now.Truncate(time.Minute)
+	cluster := newSeries()
+	perNode := map[int64]*series{}
+	runs5 := map[int64]int{}
+	errs60 := map[int64]int{}
+	clusterRuns5 := 0
+	for _, s := range in.Stats {
+		slot := int(curMin.Sub(s.Bucket.Truncate(time.Minute)) / time.Minute)
+		if slot < 0 || slot >= statSlots {
+			continue // outside the window (old, or future clock skew)
+		}
+		idx := statSlots - 1 - slot
+		cluster.add(idx, s.RunsFinished, s.Errors)
+		ns := perNode[s.ExecutorID]
+		if ns == nil {
+			ns = newSeries()
+			perNode[s.ExecutorID] = ns
+		}
+		ns.add(idx, s.RunsFinished, s.Errors)
+		errs60[s.ExecutorID] += s.Errors
+		if s.Bucket.After(in.Now.Add(-runsAverageSpan)) {
+			runs5[s.ExecutorID] += s.RunsFinished
+			clusterRuns5 += s.RunsFinished
+		}
+		if s.Bucket.After(in.Now.Add(-problemSpan)) {
+			vm.Errors15 += s.Errors
+			vm.Retries15 += s.Retries
+			vm.Repairs15 += s.Repairs
+		}
+	}
+	vm.RunsPerMin = roundDiv(clusterRuns5, 5)
+	vm.ThroughputSpark = sparklineSVG(cluster.runs, 28, sparkColor)
+	vm.ClusterChart = barChartSVG(cluster.runs, cluster.errs, 110)
+
+	// Executing workflows grouped by node, longest in step (oldest Modified) first.
+	byNode := map[string][]domain.Workflow{}
+	for _, w := range in.Executing {
+		if w.ExecutorID.Valid {
+			byNode[w.ExecutorID.String] = append(byNode[w.ExecutorID.String], w)
+		}
+	}
+
+	for _, e := range live {
+		n := nodeCardVM{
+			ID: e.ID, Name: e.Name,
+			Group: orUnknown(e.Group), Version: orUnknown(e.Version),
+			Uptime:    formatDuration(in.Now.Sub(e.Started)),
+			LastAlive: agoText(in.Now.Sub(e.LastActive)),
+			Busy:      e.BusyWorkers, WorkerCount: e.WorkerCount,
+			KnownCapacity: e.WorkerCount > 0,
+			Queue:         e.QueueDepth, QueueCapacity: e.QueueCapacity,
+			RunsPerMin: roundDiv(runs5[e.ID], 5),
+			ErrorsHour: errs60[e.ID],
+		}
+		if e.WorkerCount > 0 {
+			n.Slots = make([]bool, e.WorkerCount)
+			for i := 0; i < e.WorkerCount && i < e.BusyWorkers; i++ {
+				n.Slots[i] = true
+			}
+			n.Hot = e.BusyWorkers*100 >= 90*e.WorkerCount
+		}
+		if e.QueueCapacity > 0 {
+			n.QueuePct = clampInt(roundDiv(e.QueueDepth*100, e.QueueCapacity), 0, 100)
+		}
+		ns := perNode[e.ID]
+		if ns == nil {
+			ns = newSeries()
+		}
+		n.Spark = sparklineSVG(ns.runs, 40, sparkColor)
+
+		rows := byNode[strconv.FormatInt(e.ID, 10)]
+		sort.SliceStable(rows, func(i, j int) bool { return rows[i].Modified.Before(rows[j].Modified) })
+		for i, w := range rows {
+			if i >= maxRunningRows {
+				n.MoreRunning = len(rows) - maxRunningRows
+				break
+			}
+			n.Running = append(n.Running, runningRowVM{
+				ID: w.ID, WorkflowType: w.WorkflowType, State: w.State,
+				InStep: formatDuration(in.Now.Sub(w.Modified)),
+			})
+		}
+		vm.BusyTotal += e.BusyWorkers
+		vm.WorkerTotal += e.WorkerCount
+		vm.Nodes = append(vm.Nodes, n)
+	}
+	vm.BusyPct = roundDiv(vm.BusyTotal*100, vm.WorkerTotal)
+
+	for i, e := range stopped {
+		if i >= maxStoppedRows {
+			break
+		}
+		vm.Stopped = append(vm.Stopped, stoppedRowVM{
+			ID: e.ID, Group: orUnknown(e.Group), Name: e.Name,
+			Started:   e.Started.Local().Format(stoppedTimeFmt),
+			RanFor:    formatDuration(e.LastActive.Sub(e.Started)),
+			LastAlive: agoText(in.Now.Sub(e.LastActive)),
+			Runs:      in.RunTotals[e.ID],
+		})
+	}
+	return vm
+}
+
+// series is a 60-slot per-minute pair of run and error counts, oldest first.
+type series struct{ runs, errs []int }
+
+func newSeries() *series {
+	return &series{runs: make([]int, statSlots), errs: make([]int, statSlots)}
+}
+
+func (s *series) add(idx, runs, errs int) {
+	s.runs[idx] += runs
+	s.errs[idx] += errs
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return unknownText
+	}
+	return s
+}
+
+// roundDiv divides to the nearest integer; a zero or negative divisor yields 0.
+func roundDiv(a, b int) int {
+	if b <= 0 {
+		return 0
+	}
+	return (a + b/2) / b
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// agoText mirrors friendlyTimeAgo but takes the elapsed time, keeping callers pure.
+func agoText(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds ago", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+}
+
+// formatDuration renders "9s", "21m", "1h 21m" or "2d 3h"; negatives are "0s".
+func formatDuration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh %dm", int(d.Hours()), int(d.Minutes())%60)
+	}
+	return fmt.Sprintf("%dd %dh", int(d.Hours())/24, int(d.Hours())%24)
+}
