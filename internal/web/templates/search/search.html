@@ -36,7 +36,7 @@
                     <input id="q" name="q" type="text" placeholder="Search by ID, External ID, Business Key..."
                            class="w-full p-2 border border-cyan-200 rounded"
                            hx-get="/search/results"
-                           hx-trigger="load, keyup changed delay:300ms, search" 
+                           hx-trigger="load, keyup changed delay:300ms, search, refreshSearch from:body"
                            hx-target="#results"
                            hx-include="#q,#status,#state,#workflowType,#executorGroup,#limit,#offset"
                     />
@@ -44,21 +44,22 @@
                             hx-get="/search/results" hx-trigger="change" hx-target="#results" hx-include="#q,#status,#state,#workflowType,#executorGroup,#limit,#offset">
                         <option value="">Status</option>
                         <option>NEW</option>
-                        <option>IN_PROGRESS</option>
-                        <option>EXECUTING</option>
                         <option>SCHEDULED</option>
-                        <option>DONE</option>
+                        <option>EXECUTING</option>
+                        <option>IN_PROGRESS</option>
+                        <option>FINISHED</option>
+                        <option>FAILED</option>
                         <option>ERROR</option>
+                        <option>LOCK</option>
                     </select>
-                    <input id="state" name="state" type="text" placeholder="State" class="p-2 border border-cyan-200 rounded"
-                           hx-get="/search/results" hx-trigger="load, keyup changed delay:300ms" hx-target="#results" hx-include="#q,#status,#state,#workflowType,#executorGroup,#limit,#offset"/>
                     <select id="workflowType" name="workflowType" class="p-2 border border-cyan-200 rounded"
-                            hx-get="/search/results" hx-trigger="change" hx-target="#results" hx-include="#q,#status,#state,#workflowType,#executorGroup,#limit,#offset">
+                            hx-get="/search/states" hx-trigger="change" hx-target="#state" hx-swap="outerHTML" hx-include="#workflowType">
                         <option value="">All types</option>
                         {{- range .WorkflowTypes }}
                         <option value="{{ . }}">{{ . }}</option>
                         {{- end }}
                     </select>
+                    {{ template "search_state_select" .StateSelect }}
                     <input id="executorGroup" name="executorGroup" type="text" placeholder="Executor Group" class="p-2 border border-cyan-200 rounded"
                            hx-get="/search/results" hx-trigger="load, keyup changed delay:300ms" hx-target="#results" hx-include="#q,#status,#state,#workflowType,#executorGroup,#limit,#offset"/>
                     <select id="limit" name="limit" class="p-2 border border-cyan-200 rounded" hx-get="/search/results" hx-trigger="change" hx-target="#results" hx-include="#q,#status,#state,#workflowType,#executorGroup,#limit,#offset">

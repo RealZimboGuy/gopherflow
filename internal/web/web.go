@@ -49,6 +49,7 @@ type searchPageData struct {
 	CurrentPath   string
 	ResultsData   searchResultsVM
 	WorkflowTypes []string
+	StateSelect   stateSelectVM
 }
 
 type workflowRow struct {
@@ -622,6 +623,7 @@ func (wc *WebController) searchPageHandler(w http.ResponseWriter, r *http.Reques
 		"templates/fragments/nav.html",
 		"templates/search/search.html",
 		"templates/search/results.html",
+		"templates/search/state_select.html",
 	)
 	if err != nil {
 		slog.Error("Failed to parse search template", "error", err)
