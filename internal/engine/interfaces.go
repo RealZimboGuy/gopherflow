@@ -50,6 +50,14 @@ type ExecutorRepo interface {
 	GetExecutorsByLastActive(limit int) ([]*domain.Executor, error)
 }
 
+// ExecutorStatsRepo defines the interface for per-executor stats persistence.
+type ExecutorStatsRepo interface {
+	Save(s *domain.ExecutorStat) error
+	FindSince(executorIDs []int64, since time.Time) ([]domain.ExecutorStat, error)
+	SumRunsByExecutor(executorIDs []int64) (map[int64]int64, error)
+	DeleteOlderThan(cutoff time.Time) (int64, error)
+}
+
 // DefinitionRepo defines the interface for workflow definition persistence.
 type DefinitionRepo interface {
 	FindAll() (*[]domain.WorkflowDefinition, error)

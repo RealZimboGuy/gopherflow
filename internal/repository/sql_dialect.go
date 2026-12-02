@@ -62,6 +62,14 @@ func dateOnOrAfterPlaceholder(column string, idx int) string {
 	return fmt.Sprintf("%s >= %s", column, placeholder(idx))
 }
 
+// dateBeforePlaceholder is the strict "<" sibling of dateOnOrAfterPlaceholder.
+func dateBeforePlaceholder(column string, idx int) string {
+	if config.GetSystemSettingString(config.DATABASE_TYPE) == config.DATABASE_TYPE_SQLLITE {
+		return fmt.Sprintf("julianday(%s) < julianday(%s)", column, placeholder(idx))
+	}
+	return fmt.Sprintf("%s < %s", column, placeholder(idx))
+}
+
 func supportsReturning() bool {
 	return config.GetSystemSettingString(config.DATABASE_TYPE) == config.DATABASE_TYPE_POSTGRES
 }
