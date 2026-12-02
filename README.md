@@ -306,7 +306,8 @@ In the console the role is a required choice and defaults to "Read only". In
 the API, `POST /api/users` takes `"role": "ADMIN"` or `"role": "READ_ONLY"`; if
 `role` is left out the user is created as `ADMIN`, so existing API clients keep
 working, and any other value is a `400`. `GET /api/users` and the Users tab show
-each user's role. The API can create and delete users; changing a role, disabling a user or
+each user's role. The users API never returns password hashes or session
+ids; it does return each user's API key, which is why it is admin only. The API can create and delete users; changing a role, disabling a user or
 changing an API key is done in the console. GopherFlow will not let you delete,
 disable or demote the last enabled admin (the API answers `409` to a delete, the
 console shows the message).

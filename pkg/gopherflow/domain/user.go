@@ -6,13 +6,14 @@ import (
 
 // User is a console or API account. Password holds a bcrypt hash, ApiKey
 // authenticates REST requests, and SessionID with SessionExpiry backs the
-// console's cookie session.
+// console's cookie session. Password and SessionID are never serialised to
+// JSON, so no API response can expose them.
 type User struct {
 	ID            int64          `json:"id"`
 	Username      string         `json:"username"`
-	Password      string         `json:"password"`
+	Password      string         `json:"-"`
 	RetryCount    sql.NullInt32  `json:"retryCount"`
-	SessionID     sql.NullString `json:"sessionId"`
+	SessionID     sql.NullString `json:"-"`
 	ApiKey        sql.NullString `json:"apiKey"`
 	SessionExpiry sql.NullTime   `json:"sessionExpiry"`
 	Created       sql.NullTime   `json:"created"`
