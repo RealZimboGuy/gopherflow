@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -293,4 +294,11 @@ func TestRunWorkflow_RetryLogic(t *testing.T) {
 	if !retryCalled {
 		t.Error("Expected increment retry counter to be called")
 	}
+}
+
+func (m *MockWorkflowRepo) FindExecutingByExecutors(_ []int64, _ int) (*[]domain.Workflow, error) {
+	return nil, nil
+}
+func (m *MockWorkflowRepo) GetOverdueSummary() (int, sql.NullTime, error) {
+	return 0, sql.NullTime{}, nil
 }

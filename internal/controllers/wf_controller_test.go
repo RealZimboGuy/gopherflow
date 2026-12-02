@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -195,4 +196,11 @@ func TestWorkflowsController_ListWorkflowDefinitions(t *testing.T) {
 	if defs[0].Name != "W1" {
 		t.Errorf("Expected name W1, got %s", defs[0].Name)
 	}
+}
+
+func (m *MockWorkflowRepo) FindExecutingByExecutors(_ []int64, _ int) (*[]domain.Workflow, error) {
+	return nil, nil
+}
+func (m *MockWorkflowRepo) GetOverdueSummary() (int, sql.NullTime, error) {
+	return 0, sql.NullTime{}, nil
 }

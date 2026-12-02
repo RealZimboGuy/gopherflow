@@ -363,3 +363,94 @@ func TestWorkflowLockWorkflowByModified(t *testing.T) {
 		t.Error("lock was granted with a stale modified timestamp")
 	}
 }
+
+func TestFindExecutingByExecutors(t *testing.T) {
+	repo, clock := newWorkflowRepo(t)
+	now := clock.Now()
+
+	seed := func(ext, status string, executor string, modified time.Time) {
+		t.Helper()
+		wf := newWorkflow(ext)
+		wf.Status = status
+		wf.ExecutorID = sql.NullString{String: executor, Valid: true}
+		wf.Created = now.Add(-time.Hour)
+		wf.Modified = modified
+		if _, err := repo.Save(wf); err != nil {
+			t.Fatalf("Save %s: %v", ext, err)
+		}
+	}
+	seed("exec-7-newer", "EXECUTING", "7", now.Add(-time.Minute))
+	seed("exec-7-older", "EXECUTING", "7", now.Add(-5*time.Minute))
+	seed("sched-7", "SCHEDULED", "7", now.Add(-time.Minute))
+	seed("exec-8", "EXECUTING", "8", now.Add(-time.Minute))
+	seed("failed-7", "FAILED", "7", now.Add(-time.Minute))
+
+	got, err := repo.FindExecutingByExecutors([]int64{7}, 10)
+	if err != nil {
+		t.Fatalf("FindExecutingByExecutors: %v", err)
+	}
+	if got == nil || len(*got) != 2 {
+		t.Fatalf("got %v, want 2 rows", got)
+	}
+	if (*got)[0].ExternalID != "exec-7-older" || (*got)[1].ExternalID != "exec-7-newer" {
+		t.Errorf("order = %q, %q; want longest-in-step first", (*got)[0].ExternalID, (*got)[1].ExternalID)
+	}
+
+	got, err = repo.FindExecutingByExecutors(nil, 10)
+	if err != nil {
+		t.Fatalf("nil ids: %v", err)
+	}
+	if got != nil && len(*got) != 0 {
+		t.Errorf("nil ids returned %d rows, want 0", len(*got))
+	}
+
+	got, err = repo.FindExecutingByExecutors([]int64{7}, 1)
+	if err != nil {
+		t.Fatalf("limit 1: %v", err)
+	}
+	if got == nil || len(*got) != 1 {
+		t.Fatalf("limit 1 returned %v, want 1 row", got)
+	}
+}
+
+func TestGetOverdueSummary(t *testing.T) {
+	repo, clock := newWorkflowRepo(t)
+	now := clock.Now()
+
+	count, oldest, err := repo.GetOverdueSummary()
+	if err != nil {
+		t.Fatalf("GetOverdueSummary (empty): %v", err)
+	}
+	if count != 0 || oldest.Valid {
+		t.Fatalf("empty: count=%d oldest=%v, want 0 and invalid", count, oldest)
+	}
+
+	seed := func(ext, status, group string, due time.Time, executor sql.NullString) {
+		t.Helper()
+		wf := newWorkflow(ext)
+		wf.Status = status
+		wf.ExecutorGroup = group
+		wf.ExecutorID = executor
+		wf.Created = now.Add(-2 * time.Hour)
+		wf.Modified = now.Add(-2 * time.Hour)
+		wf.NextActivation = sql.NullTime{Time: due, Valid: true}
+		if _, err := repo.Save(wf); err != nil {
+			t.Fatalf("Save %s: %v", ext, err)
+		}
+	}
+	seed("new-overdue", "NEW", "default", now.Add(-10*time.Minute), sql.NullString{})
+	seed("inprog-overdue", "IN_PROGRESS", "other", now.Add(-2*time.Minute), sql.NullString{})
+	seed("new-future", "NEW", "default", now.Add(time.Hour), sql.NullString{})
+	seed("new-claimed", "NEW", "default", now.Add(-time.Hour), sql.NullString{String: "3", Valid: true})
+
+	count, oldest, err = repo.GetOverdueSummary()
+	if err != nil {
+		t.Fatalf("GetOverdueSummary: %v", err)
+	}
+	if count != 2 {
+		t.Errorf("count = %d, want 2", count)
+	}
+	if !oldest.Valid || !oldest.Time.Equal(now.Add(-10*time.Minute)) {
+		t.Errorf("oldest = %v, want valid %v", oldest, now.Add(-10*time.Minute))
+	}
+}

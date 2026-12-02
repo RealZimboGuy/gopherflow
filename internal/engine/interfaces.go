@@ -34,6 +34,8 @@ type WorkflowRepo interface {
 	GetDefinitionStateOverview(workflowType string) ([]repository.DefinitionStateRow, error)
 	FindByExternalId(id string) (*domain.Workflow, error)
 	SaveWorkflowVariablesAndTouch(id int64, vars string) error
+	FindExecutingByExecutors(executorIDs []int64, limit int) (*[]domain.Workflow, error)
+	GetOverdueSummary() (count int, oldest sql.NullTime, err error)
 }
 
 // WorkflowActionRepo defines the interface for workflow action persistence.

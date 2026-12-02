@@ -833,3 +833,71 @@ func buildWhereClause(req models.SearchWorkflowRequest) (string, []interface{}) 
 
 	return " WHERE " + strings.Join(andClauses, " AND "), args
 }
+
+// FindExecutingByExecutors returns EXECUTING workflows owned by any of the given
+// executors, longest in their current step (oldest modified) first.
+func (r *WorkflowRepository) FindExecutingByExecutors(executorIDs []int64, limit int) (*[]domain.Workflow, error) {
+	workflows := []domain.Workflow{}
+	if len(executorIDs) == 0 {
+		return &workflows, nil
+	}
+	in, args := inClause(executorIDs, 1)
+	args = append(args, limit)
+	query := `
+		SELECT ` + ALL_COLUMNS + `
+		FROM workflow
+		WHERE status = 'EXECUTING'
+		  AND executor_id IN (` + in + `)
+		ORDER BY modified ASC
+		LIMIT ` + placeholder(len(args)) + `
+	`
+	rows, err := r.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var wf domain.Workflow
+		if err := rows.Scan(
+			&wf.ID,
+			&wf.Status,
+			&wf.ExecutionCount,
+			&wf.RetryCount,
+			&wf.Created,
+			&wf.Modified,
+			&wf.NextActivation,
+			&wf.Started,
+			&wf.ExecutorID,
+			&wf.ExecutorGroup,
+			&wf.WorkflowType,
+			&wf.ExternalID,
+			&wf.BusinessKey,
+			&wf.State,
+			&wf.StateVars,
+			&wf.ParentWorkflowID,
+		); err != nil {
+			return nil, err
+		}
+		workflows = append(workflows, wf)
+	}
+	return &workflows, rows.Err()
+}
+
+// GetOverdueSummary counts workflows that are due but not yet picked up (any
+// executor group) and returns the oldest next_activation among them. The oldest
+// value is read from the bare column rather than MIN(): SQLite loses the column
+// type through an aggregate and would hand back an unscannable string.
+func (r *WorkflowRepository) GetOverdueSummary() (count int, oldest sql.NullTime, err error) {
+	where := `
+		WHERE ` + dateBeforeNow("next_activation", r.clock) + `
+		  AND status IN ('NEW', 'IN_PROGRESS')
+		  AND executor_id IS NULL`
+	if err = r.db.QueryRow(`SELECT COUNT(*) FROM workflow` + where).Scan(&count); err != nil || count == 0 {
+		return count, oldest, err
+	}
+	err = r.db.QueryRow(`SELECT next_activation FROM workflow` + where + ` ORDER BY next_activation ASC LIMIT 1`).Scan(&oldest)
+	if err == sql.ErrNoRows { // the row was picked up between the two queries
+		err = nil
+	}
+	return count, oldest, err
+}
