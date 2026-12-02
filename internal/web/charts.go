@@ -22,7 +22,8 @@ func safeChartColor(color string) string {
 		return chartDefaultColor
 	}
 	for _, c := range color[1:] {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		if !isHex {
 			return chartDefaultColor
 		}
 	}
