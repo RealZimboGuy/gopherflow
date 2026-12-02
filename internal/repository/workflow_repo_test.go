@@ -2,6 +2,7 @@ package repository
 
 import (
 	"database/sql"
+	"strconv"
 	"testing"
 	"time"
 
@@ -368,19 +369,22 @@ func TestFindExecutingByExecutors(t *testing.T) {
 	repo, clock := newWorkflowRepo(t)
 	now := clock.Now()
 
-	seed := func(ext, status string, executor string, modified time.Time) {
+	seed := func(ext, status string, executor string, modified time.Time) int64 {
 		t.Helper()
 		wf := newWorkflow(ext)
 		wf.Status = status
 		wf.ExecutorID = sql.NullString{String: executor, Valid: true}
 		wf.Created = now.Add(-time.Hour)
 		wf.Modified = modified
-		if _, err := repo.Save(wf); err != nil {
+		wf.StateVars = sql.NullString{String: `{"big":"payload"}`, Valid: true}
+		id, err := repo.Save(wf)
+		if err != nil {
 			t.Fatalf("Save %s: %v", ext, err)
 		}
+		return id
 	}
-	seed("exec-7-newer", "EXECUTING", "7", now.Add(-time.Minute))
-	seed("exec-7-older", "EXECUTING", "7", now.Add(-5*time.Minute))
+	newer := seed("exec-7-newer", "EXECUTING", "7", now.Add(-time.Minute))
+	older := seed("exec-7-older", "EXECUTING", "7", now.Add(-5*time.Minute))
 	seed("sched-7", "SCHEDULED", "7", now.Add(-time.Minute))
 	seed("exec-8", "EXECUTING", "8", now.Add(-time.Minute))
 	seed("failed-7", "FAILED", "7", now.Add(-time.Minute))
@@ -392,8 +396,17 @@ func TestFindExecutingByExecutors(t *testing.T) {
 	if got == nil || len(*got) != 2 {
 		t.Fatalf("got %v, want 2 rows", got)
 	}
-	if (*got)[0].ExternalID != "exec-7-older" || (*got)[1].ExternalID != "exec-7-newer" {
-		t.Errorf("order = %q, %q; want longest-in-step first", (*got)[0].ExternalID, (*got)[1].ExternalID)
+	if (*got)[0].ID != older || (*got)[1].ID != newer {
+		t.Errorf("order = %d, %d; want longest-in-step first (%d, %d)", (*got)[0].ID, (*got)[1].ID, older, newer)
+	}
+	// Only the columns the executors page shows are loaded.
+	first := (*got)[0]
+	if first.WorkflowType != "DemoWorkflow" || first.State != "Init" ||
+		first.ExecutorID.String != "7" || !first.Modified.Equal(now.Add(-5*time.Minute)) {
+		t.Errorf("page columns not loaded: %+v", first)
+	}
+	if first.StateVars.Valid || first.ExternalID != "" || first.Status != "" {
+		t.Errorf("unused columns were loaded: state_vars=%v external_id=%q status=%q", first.StateVars, first.ExternalID, first.Status)
 	}
 
 	got, err = repo.FindExecutingByExecutors(nil, 10)
@@ -452,5 +465,35 @@ func TestGetOverdueSummary(t *testing.T) {
 	}
 	if !oldest.Valid || !oldest.Time.Equal(now.Add(-10*time.Minute)) {
 		t.Errorf("oldest = %v, want valid %v", oldest, now.Add(-10*time.Minute))
+	}
+}
+
+func TestGetOverdueSummaryCapsCount(t *testing.T) {
+	repo, clock := newWorkflowRepo(t)
+	now := clock.Now()
+	for i := 0; i < 4; i++ {
+		wf := newWorkflow("overdue-" + strconv.Itoa(i))
+		wf.Created = now.Add(-time.Hour)
+		wf.Modified = now.Add(-time.Hour)
+		wf.NextActivation = sql.NullTime{Time: now.Add(-time.Duration(i+1) * time.Minute), Valid: true}
+		if _, err := repo.Save(wf); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+	}
+	count, oldest, err := repo.overdueSummary(2)
+	if err != nil {
+		t.Fatalf("overdueSummary: %v", err)
+	}
+	if count != 3 {
+		t.Errorf("count = %d, want 3 (cap 2 plus one, meaning more than 2)", count)
+	}
+	if !oldest.Valid || !oldest.Time.Equal(now.Add(-4*time.Minute)) {
+		t.Errorf("oldest = %v, want %v", oldest, now.Add(-4*time.Minute))
+	}
+	if count, _, err = repo.overdueSummary(10); err != nil || count != 4 {
+		t.Errorf("uncapped count = %d, err %v; want 4", count, err)
+	}
+	if overdueCountCap != 10000 {
+		t.Errorf("overdueCountCap = %d, want 10000", overdueCountCap)
 	}
 }

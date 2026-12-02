@@ -835,7 +835,9 @@ func buildWhereClause(req models.SearchWorkflowRequest) (string, []interface{}) 
 }
 
 // FindExecutingByExecutors returns EXECUTING workflows owned by any of the given
-// executors, longest in their current step (oldest modified) first.
+// executors, longest in their current step (oldest modified) first. Only the
+// columns the executors page shows are loaded: ID, WorkflowType, State,
+// Modified and ExecutorID; every other field is left zero.
 func (r *WorkflowRepository) FindExecutingByExecutors(executorIDs []int64, limit int) (*[]domain.Workflow, error) {
 	workflows := []domain.Workflow{}
 	if len(executorIDs) == 0 {
@@ -844,7 +846,7 @@ func (r *WorkflowRepository) FindExecutingByExecutors(executorIDs []int64, limit
 	in, args := inClause(executorIDs, 1)
 	args = append(args, limit)
 	query := `
-		SELECT ` + ALL_COLUMNS + `
+		SELECT id, workflow_type, state, modified, executor_id
 		FROM workflow
 		WHERE status = 'EXECUTING'
 		  AND executor_id IN (` + in + `)
@@ -858,24 +860,7 @@ func (r *WorkflowRepository) FindExecutingByExecutors(executorIDs []int64, limit
 	defer rows.Close()
 	for rows.Next() {
 		var wf domain.Workflow
-		if err := rows.Scan(
-			&wf.ID,
-			&wf.Status,
-			&wf.ExecutionCount,
-			&wf.RetryCount,
-			&wf.Created,
-			&wf.Modified,
-			&wf.NextActivation,
-			&wf.Started,
-			&wf.ExecutorID,
-			&wf.ExecutorGroup,
-			&wf.WorkflowType,
-			&wf.ExternalID,
-			&wf.BusinessKey,
-			&wf.State,
-			&wf.StateVars,
-			&wf.ParentWorkflowID,
-		); err != nil {
+		if err := rows.Scan(&wf.ID, &wf.WorkflowType, &wf.State, &wf.Modified, &wf.ExecutorID); err != nil {
 			return nil, err
 		}
 		workflows = append(workflows, wf)
@@ -883,16 +868,28 @@ func (r *WorkflowRepository) FindExecutingByExecutors(executorIDs []int64, limit
 	return &workflows, rows.Err()
 }
 
+// overdueCountCap bounds the overdue count. The (status, next_activation)
+// index cannot answer executor_id IS NULL, so an uncapped COUNT(*) would scan
+// the whole backlog; a count of overdueCountCap+1 means "more than the cap".
+const overdueCountCap = 10000
+
 // GetOverdueSummary counts workflows that are due but not yet picked up (any
-// executor group) and returns the oldest next_activation among them. The oldest
-// value is read from the bare column rather than MIN(): SQLite loses the column
-// type through an aggregate and would hand back an unscannable string.
+// executor group), capped at overdueCountCap+1, and returns the oldest
+// next_activation among them.
 func (r *WorkflowRepository) GetOverdueSummary() (count int, oldest sql.NullTime, err error) {
+	return r.overdueSummary(overdueCountCap)
+}
+
+// overdueSummary is GetOverdueSummary with the count capped at limit+1. The
+// oldest value is read from the bare column rather than MIN(): SQLite loses the
+// column type through an aggregate and would hand back an unscannable string.
+func (r *WorkflowRepository) overdueSummary(limit int) (count int, oldest sql.NullTime, err error) {
 	where := `
 		WHERE ` + dateBeforeNow("next_activation", r.clock) + `
 		  AND status IN ('NEW', 'IN_PROGRESS')
 		  AND executor_id IS NULL`
-	if err = r.db.QueryRow(`SELECT COUNT(*) FROM workflow` + where).Scan(&count); err != nil || count == 0 {
+	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM (SELECT 1 AS one FROM workflow%s LIMIT %d) capped`, where, limit+1)
+	if err = r.db.QueryRow(countQuery).Scan(&count); err != nil || count == 0 {
 		return count, oldest, err
 	}
 	err = r.db.QueryRow(`SELECT next_activation FROM workflow` + where + ` ORDER BY next_activation ASC LIMIT 1`).Scan(&oldest)
