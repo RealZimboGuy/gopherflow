@@ -58,6 +58,19 @@ To run tests for a specific database, navigate to the appropriate test directory
 go test ./...
 ```
 
+#### Stress harness
+
+If you change the engine (`internal/engine`) or the repository SQL (`internal/repository`), also run the
+stress harness. It starts several engine processes against one Postgres container, pushes a mix of
+workflows through them, and fails if an invariant is broken (a state run twice, a workflow left stuck, a
+node that exits). It needs Docker and takes about six minutes:
+
+```bash
+GFLOW_STRESS=1 go test ./test/benchmark/ -run TestStress -v -timeout 60m
+```
+
+It is skipped unless `GFLOW_STRESS` is set, so it does not run in CI.
+
 ### Code Style
 
 Please follow these guidelines for your code contributions:
