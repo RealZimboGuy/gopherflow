@@ -20,7 +20,7 @@
 Write workflows as plain Go structs. Every state transition is persisted to a database you already run — Postgres, MySQL or SQLite — so workflows survive restarts, crashes and deploys, and resume from where they stopped. The engine, the REST API and the web console are a library you import into your own binary: no control-plane cluster, no broker, no sidecar, no separate worker fleet to operate.
 
 ```
-go get github.com/RealZimboGuy/gopherflow@v1.9.1
+go get github.com/RealZimboGuy/gopherflow@v1.10.0
 ```
 
 ## Why GopherFlow
@@ -76,7 +76,7 @@ This starts the demo application with a SQLite database, there are two workflows
         -e GFLOW_DATABASE_TYPE=SQLLITE \
         -e GFLOW_DATABASE_SQLLITE_FILE_NAME=/data/gflow.db \
         -v gflow-data:/data \
-        juliangpurse/gopherflow:1.9.1
+        juliangpurse/gopherflow:1.10.0
 
 Access the web console at http://localhost:8080/
 
@@ -95,7 +95,7 @@ your account is not writable by the container unless you say who to run as:
         -e GFLOW_DATABASE_SQLLITE_FILE_NAME=/data/gflow.db \
         -v "$(pwd):/data" \
         --user $(id -u):$(id -g) \
-        juliangpurse/gopherflow:1.9.1
+        juliangpurse/gopherflow:1.10.0
 
 ### Postgres quickstart (docker compose)
 
@@ -314,6 +314,11 @@ changing an API key is done in the console. GopherFlow will not let you delete,
 disable or demote the last enabled admin (the API answers `409` to a delete, the
 console shows the message).
 
+Manual changes are attributed. When someone changes a workflow's state or a
+state variable from the console or the API, the `LOG` action added to that
+workflow names the user, for example `User admin manually changed state to
+Init`. A request made with an API key is named after the key's user.
+
 **Upgrading.** The release adds migration 000006, which adds a `role` column to
 `users`. Every existing user, including the seeded `admin`, becomes an Admin, so
 nothing changes for them until you set someone to Read only. On Postgres the
@@ -411,7 +416,7 @@ refer to the example application:  https://github.com/RealZimboGuy/gopherflow-ex
 
 ### Specific details
 
-    go get github.com/RealZimboGuy/gopherflow@v1.9.1
+    go get github.com/RealZimboGuy/gopherflow@v1.10.0
 
 a struct that extends the base 
 ```go
