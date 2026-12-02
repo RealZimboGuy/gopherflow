@@ -18,10 +18,16 @@ import (
 )
 
 // Engine runs a workflow
-func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa WorkflowActionRepo, executorID int64, workerID string) {
+func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa WorkflowActionRepo, executorID int64, workerID string, stats *StatsCollector) {
+
+	// Registered before the recover handler so it runs last: the run is counted
+	// as finished exactly once on every exit path, including a recovered panic.
+	stats.RunStarted()
+	defer stats.RunFinished()
 
 	defer func() {
 		if rec := recover(); rec != nil {
+			stats.Error()
 			slog.ErrorContext(ctx, "Panic in RunWorkflow", "error", rec, "stack", string(debug.Stack()))
 			_, _ = wa.Save(&domain.WorkflowAction{
 				WorkflowID:     w.GetWorkflowData().ID,
@@ -130,7 +136,7 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 			callErr = results[1].Interface().(error)
 		}
 		if callErr != nil {
-			processStateExecutionError(ctx, w, r, wa, executorID, workerID, currentState, callErr)
+			processStateExecutionError(ctx, w, r, wa, executorID, workerID, currentState, callErr, stats)
 			return
 		}
 
@@ -303,7 +309,8 @@ func processWorflowCompleted(ctx context.Context, w core.Workflow, r WorkflowRep
 	return false
 }
 
-func processStateExecutionError(ctx context.Context, w core.Workflow, r WorkflowRepo, wa WorkflowActionRepo, executorID int64, workerID string, currentState string, callErr error) {
+func processStateExecutionError(ctx context.Context, w core.Workflow, r WorkflowRepo, wa WorkflowActionRepo, executorID int64, workerID string, currentState string, callErr error, stats *StatsCollector) {
+	stats.Error()
 	slog.ErrorContext(ctx, "Error executing state method", "state", currentState, "error", callErr, "worker_id", workerID)
 	_, _ = wa.Save(&domain.WorkflowAction{
 		WorkflowID:     w.GetWorkflowData().ID,
@@ -336,6 +343,7 @@ func processStateExecutionError(ctx context.Context, w core.Workflow, r Workflow
 	}
 	_, _ = wa.Save(&domain.WorkflowAction{WorkflowID: w.GetWorkflowData().ID, ExecutorID: executorID, ExecutionCount: w.GetWorkflowData().ExecutionCount,
 		Type: "RETRY", Name: currentState, Text: fmt.Sprintf("Retry at  :%s", nextActivation), DateTime: time.Now()})
+	stats.Retry()
 }
 
 func compareAndSaveWorkflowStateVars(ctx context.Context, w core.Workflow, r WorkflowRepo, workerID string) bool {

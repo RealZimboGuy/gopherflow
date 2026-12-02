@@ -99,7 +99,7 @@ func runChildStep(t *testing.T, repo *stubRepo, clock core.Clock) []string {
 		ParentWorkflowID: sql.NullInt64{Int64: 99, Valid: true},
 	})
 	actions := &stubActions{}
-	engine.RunWorkflow(context.Background(), wf, repo, actions, 1, "test-worker")
+	engine.RunWorkflow(context.Background(), wf, repo, actions, 1, "test-worker", nil)
 	return actions.actions
 }
 
@@ -112,7 +112,7 @@ func runParentStep(t *testing.T, repo *stubRepo, clock core.Clock) []string {
 		StateVars: sql.NullString{String: repo.vars, Valid: repo.vars != ""},
 	})
 	actions := &stubActions{}
-	engine.RunWorkflow(context.Background(), wf, repo, actions, 1, "test-worker")
+	engine.RunWorkflow(context.Background(), wf, repo, actions, 1, "test-worker", nil)
 	return actions.actions
 }
 

@@ -9,7 +9,7 @@ import (
 )
 
 // Worker function that processes workflows from the queue
-func Worker(ctx context.Context, id int, executorID int64, workflowRepository WorkflowRepo, workflowActionRepository WorkflowActionRepo, workflowQueue <-chan core.Workflow) {
+func Worker(ctx context.Context, id int, executorID int64, workflowRepository WorkflowRepo, workflowActionRepository WorkflowActionRepo, workflowQueue <-chan core.Workflow, stats *StatsCollector) {
 	for {
 		for {
 			select {
@@ -24,7 +24,7 @@ func Worker(ctx context.Context, id int, executorID int64, workflowRepository Wo
 				}
 
 				slog.InfoContext(ctx, "Worker starting workflow", "worker_id", id)
-				RunWorkflow(ctx, wf, workflowRepository, workflowActionRepository, executorID, strconv.Itoa(id))
+				RunWorkflow(ctx, wf, workflowRepository, workflowActionRepository, executorID, strconv.Itoa(id), stats)
 				slog.InfoContext(ctx, "Worker finished workflow", "worker_id", id)
 			}
 		}

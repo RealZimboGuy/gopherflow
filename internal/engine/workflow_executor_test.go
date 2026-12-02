@@ -238,7 +238,7 @@ func TestRunWorkflow_Success(t *testing.T) {
 		},
 	}
 
-	RunWorkflow(context.Background(), wf, repo, actionRepo, 1, "worker1")
+	RunWorkflow(context.Background(), wf, repo, actionRepo, 1, "worker1", nil)
 
 	// Verify expected state transitions were called (conceptually covered by mocks not erroring)
 }
@@ -268,7 +268,7 @@ func TestRunWorkflow_PanicRecovery(t *testing.T) {
 		}
 	}()
 
-	RunWorkflow(context.Background(), wf, repo, actionRepo, 1, "worker1")
+	RunWorkflow(context.Background(), wf, repo, actionRepo, 1, "worker1", nil)
 }
 
 func TestRunWorkflow_RetryLogic(t *testing.T) {
@@ -289,7 +289,7 @@ func TestRunWorkflow_RetryLogic(t *testing.T) {
 		ShouldError: true,
 	}
 
-	RunWorkflow(context.Background(), wf, repo, actionRepo, 1, "worker1")
+	RunWorkflow(context.Background(), wf, repo, actionRepo, 1, "worker1", nil)
 
 	if !retryCalled {
 		t.Error("Expected increment retry counter to be called")
@@ -301,4 +301,43 @@ func (m *MockWorkflowRepo) FindExecutingByExecutors(_ []int64, _ int) (*[]domain
 }
 func (m *MockWorkflowRepo) GetOverdueSummary() (int, sql.NullTime, error) {
 	return 0, sql.NullTime{}, nil
+}
+
+func TestRunWorkflowCountsRun(t *testing.T) {
+	stats := NewStatsCollector()
+	wf := &MockWorkflow{WorkflowData: domain.Workflow{ID: 1, State: string(models.StateStart)}}
+	RunWorkflow(context.Background(), wf, &MockWorkflowRepo{}, &MockWorkflowActionRepo{}, 1, "w", stats)
+
+	if stats.Busy() != 0 {
+		t.Errorf("Busy() = %d, want 0", stats.Busy())
+	}
+	s := stats.Snapshot()
+	if s.RunsFinished != 1 || s.Errors != 0 {
+		t.Errorf("Snapshot() = %+v, want RunsFinished 1 and Errors 0", s)
+	}
+}
+
+func TestRunWorkflowCountsErrorAndRetry(t *testing.T) {
+	stats := NewStatsCollector()
+	wf := &MockWorkflow{WorkflowData: domain.Workflow{ID: 1, State: "Step1"}, ShouldError: true}
+	RunWorkflow(context.Background(), wf, &MockWorkflowRepo{}, &MockWorkflowActionRepo{}, 1, "w", stats)
+
+	s := stats.Snapshot()
+	if s.Errors != 1 || s.Retries != 1 || s.RunsFinished != 1 {
+		t.Errorf("Snapshot() = %+v, want Errors 1, Retries 1, RunsFinished 1", s)
+	}
+}
+
+func TestRunWorkflowCountsPanic(t *testing.T) {
+	stats := NewStatsCollector()
+	wf := &MockWorkflow{WorkflowData: domain.Workflow{ID: 1, State: "Step1"}, ShouldPanic: true}
+	RunWorkflow(context.Background(), wf, &MockWorkflowRepo{}, &MockWorkflowActionRepo{}, 1, "w", stats)
+
+	if stats.Busy() != 0 {
+		t.Errorf("Busy() = %d, want 0", stats.Busy())
+	}
+	s := stats.Snapshot()
+	if s.Errors != 1 || s.RunsFinished != 1 {
+		t.Errorf("Snapshot() = %+v, want Errors 1, RunsFinished 1", s)
+	}
 }

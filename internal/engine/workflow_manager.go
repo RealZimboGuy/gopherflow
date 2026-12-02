@@ -108,7 +108,7 @@ func (wm *WorkflowManager) StartEngine(ctx context.Context, pollInterval time.Du
 	for i := 0; i < config.GetSystemSettingInteger(config.ENGINE_EXECUTOR_SIZE); i++ {
 		//create a new context for each worker
 		workerContext := context.WithValue(ctx, core.CtxKeyWorkerId, i)
-		go Worker(workerContext, i, wm.executorID, wm.WorkflowRepo, wm.WorkflowActionRepo, workflowQueue)
+		go Worker(workerContext, i, wm.executorID, wm.WorkflowRepo, wm.WorkflowActionRepo, workflowQueue, nil)
 	}
 
 	slog.Info("Workflow engine started", "poll_interval", pollInterval.String())
