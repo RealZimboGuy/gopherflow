@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS workflow_actions_archive (
     id BIGINT PRIMARY KEY,
     workflow_id BIGINT NOT NULL,
     execution_count INT,
-    executor_id INT,
+    executor_id BIGINT,
     retry_count INT,
     type TEXT,
     name TEXT,
