@@ -99,9 +99,8 @@ func TestWorkflowManager_PollAndRunWorkflows(t *testing.T) {
 	defer os.Unsetenv("ENGINE_BATCH_SIZE")
 	defer os.Unsetenv("ENGINE_EXECUTOR_GROUP")
 
-	// Initialize workflowQueue global variable
-	workflowQueue = make(chan core.Workflow, 10)
-	defer func() { close(workflowQueue) }()
+	q := make(chan core.Workflow, 10)
+	defer func() { close(q) }()
 
 	// Mocks
 	wfRepo := &MockWorkflowRepo{
@@ -131,6 +130,7 @@ func TestWorkflowManager_PollAndRunWorkflows(t *testing.T) {
 	}
 
 	wm := NewWorkflowManager(wfRepo, waRepo, nil, nil, nil, &registry, nil)
+	wm.queue = q
 	wm.executorID = 123
 
 	// Run poll
@@ -138,7 +138,7 @@ func TestWorkflowManager_PollAndRunWorkflows(t *testing.T) {
 
 	// Check if workflow was added to queue
 	select {
-	case wf := <-workflowQueue:
+	case wf := <-q:
 		if wf.GetWorkflowData().ID != 1 {
 			t.Errorf("Expected workflow ID 1, got %d", wf.GetWorkflowData().ID)
 		}
@@ -184,8 +184,8 @@ func TestRegisterWorkflowDefinitions(t *testing.T) {
 
 // A node must not claim, and must not crash on, a workflow whose type it has no code for.
 func TestPollSkipsWorkflowTypesThisNodeDoesNotHave(t *testing.T) {
-	workflowQueue = make(chan core.Workflow, 10)
-	defer func() { close(workflowQueue) }()
+	q := make(chan core.Workflow, 10)
+	defer func() { close(q) }()
 
 	var claimed []int64
 	wfRepo := &MockWorkflowRepo{
@@ -204,6 +204,7 @@ func TestPollSkipsWorkflowTypesThisNodeDoesNotHave(t *testing.T) {
 		"MockWorkflow": func() core.Workflow { return &MockWorkflow{} },
 	}
 	wm := NewWorkflowManager(wfRepo, &MockWorkflowActionRepo{}, nil, nil, nil, &registry, nil)
+	wm.queue = q
 
 	wm.pollAndRunWorkflows(context.Background())
 
@@ -211,7 +212,7 @@ func TestPollSkipsWorkflowTypesThisNodeDoesNotHave(t *testing.T) {
 		t.Errorf("claimed workflows %v, want only [2]: the unknown type must be left for another node", claimed)
 	}
 	select {
-	case wf := <-workflowQueue:
+	case wf := <-q:
 		if wf.GetWorkflowData().ID != 2 {
 			t.Errorf("queued workflow %d, want 2", wf.GetWorkflowData().ID)
 		}

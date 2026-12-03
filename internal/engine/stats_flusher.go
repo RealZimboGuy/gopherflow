@@ -49,7 +49,7 @@ func (wm *WorkflowManager) heartbeat(now time.Time) error {
 	if wm.executorRepo == nil {
 		return errNoExecutorRepo
 	}
-	return wm.executorRepo.UpdateHeartbeat(wm.executorID, now, wm.stats.Busy(), len(workflowQueue))
+	return wm.executorRepo.UpdateHeartbeat(wm.executorID, now, wm.stats.Busy(), len(wm.queue))
 }
 
 // flushStats writes the counters gathered since the previous flush as one
@@ -68,7 +68,7 @@ func (wm *WorkflowManager) flushStats(now time.Time) error {
 		Retries:      snap.Retries,
 		Repairs:      snap.Repairs,
 		BusyWorkers:  snap.PeakBusy,
-		QueueDepth:   len(workflowQueue),
+		QueueDepth:   len(wm.queue),
 	})
 }
 

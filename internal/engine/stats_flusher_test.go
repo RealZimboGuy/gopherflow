@@ -77,15 +77,12 @@ func recordingExecutorRepo() (*MockExecutorRepo, func() []heartbeatCall) {
 	}
 }
 
-// withQueue installs a workflow queue holding n items for the duration of the test.
-func withQueue(t *testing.T, capacity, n int) {
-	t.Helper()
-	prev := workflowQueue
-	workflowQueue = make(chan core.Workflow, capacity)
+// withQueue gives wm a workflow queue holding n items.
+func withQueue(wm *WorkflowManager, capacity, n int) {
+	wm.queue = make(chan core.Workflow, capacity)
 	for i := 0; i < n; i++ {
-		workflowQueue <- &MockWorkflow{}
+		wm.queue <- &MockWorkflow{}
 	}
-	t.Cleanup(func() { workflowQueue = prev })
 }
 
 func TestStatsSettingsDefaults(t *testing.T) {
@@ -136,9 +133,9 @@ func TestStatsSettingsDefaults(t *testing.T) {
 }
 
 func TestFlushStatsWritesRow(t *testing.T) {
-	withQueue(t, 10, 4)
 	repo := &fakeStatsRepo{}
 	wm := NewWorkflowManager(nil, nil, nil, repo, nil, nil, nil)
+	withQueue(wm, 10, 4)
 	wm.executorID = 9
 
 	wm.stats.RunStarted()
@@ -181,9 +178,9 @@ func TestFlushStatsWritesRow(t *testing.T) {
 }
 
 func TestFlushStatsSurvivesRepoError(t *testing.T) {
-	withQueue(t, 10, 0)
 	repo := &fakeStatsRepo{saveErr: errors.New("db down")}
 	wm := NewWorkflowManager(nil, nil, nil, repo, nil, nil, nil)
+	withQueue(wm, 10, 0)
 	wm.executorID = 3
 
 	wm.stats.RunStarted()
@@ -223,9 +220,9 @@ func TestFlushAndHeartbeatWithNilReposDoNotPanic(t *testing.T) {
 }
 
 func TestHeartbeatReportsBusyAndQueue(t *testing.T) {
-	withQueue(t, 10, 5)
 	execRepo, calls := recordingExecutorRepo()
 	wm := NewWorkflowManager(nil, nil, execRepo, nil, nil, nil, nil)
+	withQueue(wm, 10, 5)
 	wm.executorID = 11
 
 	wm.stats.RunStarted()
@@ -258,10 +255,10 @@ func TestCleanupStatsUsesRetention(t *testing.T) {
 }
 
 func TestBackgroundLoopsStopOnCancel(t *testing.T) {
-	withQueue(t, 10, 0)
 	execRepo, heartbeats := recordingExecutorRepo()
 	statsRepo := &fakeStatsRepo{}
 	wm := NewWorkflowManager(nil, nil, execRepo, statsRepo, nil, nil, nil)
+	withQueue(wm, 10, 0)
 	wm.executorID = 1
 
 	ctx, cancel := context.WithCancel(context.Background())

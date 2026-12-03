@@ -19,8 +19,6 @@ import (
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/models"
 )
 
-var workflowQueue chan core.Workflow // Initialized in StartEngine using system setting
-
 type WorkflowManager struct {
 	WorkflowRegistry   *map[string]func() core.Workflow
 	WorkflowRepo       WorkflowRepo
@@ -38,6 +36,8 @@ type WorkflowManager struct {
 
 	inFlightMu sync.Mutex
 	inFlight   map[int64]struct{} // workflows this node has claimed and not yet finished running
+
+	queue chan core.Workflow // claimed workflows waiting for a worker; made in StartEngine from ENGINE_BATCH_SIZE
 }
 
 // MarkBuiltIn records that the framework itself registered the workflow type name, so operators
@@ -145,7 +145,7 @@ func (wm *WorkflowManager) StartEngine(ctx context.Context, pollInterval time.Du
 	if queueSize <= 0 {
 		queueSize = 10 // fallback default
 	}
-	workflowQueue = make(chan core.Workflow, queueSize)
+	wm.queue = make(chan core.Workflow, queueSize)
 
 	// Register this executor instance, then report its load and stats until ctx is cancelled
 	if registerExecutorInstance(ctx, wm) {
@@ -162,7 +162,7 @@ func (wm *WorkflowManager) StartEngine(ctx context.Context, pollInterval time.Du
 	for i := 0; i < config.GetSystemSettingInteger(config.ENGINE_EXECUTOR_SIZE); i++ {
 		//create a new context for each worker
 		workerContext := context.WithValue(ctx, core.CtxKeyWorkerId, i)
-		go Worker(workerContext, i, wm.executorID, wm.WorkflowRepo, wm.WorkflowActionRepo, workflowQueue, wm.stats, wm.unhold)
+		go Worker(workerContext, i, wm.executorID, wm.WorkflowRepo, wm.WorkflowActionRepo, wm.queue, wm.stats, wm.unhold)
 	}
 
 	slog.Info("Workflow engine started", "poll_interval", pollInterval.String())
@@ -380,7 +380,7 @@ func registerExecutorInstance(ctx context.Context, wm *WorkflowManager) bool {
 		LastActive:    now,
 		Group:         config.GetSystemSettingString(config.ENGINE_EXECUTOR_GROUP),
 		WorkerCount:   config.GetSystemSettingInteger(config.ENGINE_EXECUTOR_SIZE),
-		QueueCapacity: cap(workflowQueue),
+		QueueCapacity: cap(wm.queue),
 		Version:       engineVersion(),
 	}
 	id, err := wm.executorRepo.Save(exec)
@@ -399,7 +399,7 @@ func (wm *WorkflowManager) pollAndRunWorkflows(ctx context.Context) {
 
 	slog.Debug("Polling for new workflows")
 
-	if len(workflowQueue) >= config.GetSystemSettingInteger(config.ENGINE_BATCH_SIZE) {
+	if len(wm.queue) >= config.GetSystemSettingInteger(config.ENGINE_BATCH_SIZE) {
 		slog.Warn("workflow queue full, skipping pollAndRunWorkflows, possibly stuck workflows or long running workflows")
 		return
 	}
@@ -442,7 +442,7 @@ func (wm *WorkflowManager) pollAndRunWorkflows(ctx context.Context) {
 		slog.InfoContext(ctx, "Add workflow to execution channel", "business_key", wf.BusinessKey, "externalId", wf.ExternalID)
 		ptr := instance
 		ptr.Setup(&wf)
-		workflowQueue <- ptr
+		wm.queue <- ptr
 
 		slog.InfoContext(ctx, "Running workflow", "business_key", wf.BusinessKey, "externalId", wf.ExternalID)
 		// RunWorkflow(wf) // call your workflow runner here

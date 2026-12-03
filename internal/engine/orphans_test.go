@@ -56,8 +56,8 @@ func TestReleaseOrphansLeavesInFlightWorkflowsAlone(t *testing.T) {
 }
 
 func TestPollTracksWhatItClaims(t *testing.T) {
-	workflowQueue = make(chan core.Workflow, 10)
-	defer func() { close(workflowQueue) }()
+	q := make(chan core.Workflow, 10)
+	defer func() { close(q) }()
 
 	var wm *WorkflowManager
 	heldDuringClaim := map[int64]bool{}
@@ -72,6 +72,7 @@ func TestPollTracksWhatItClaims(t *testing.T) {
 	}
 	registry := map[string]func() core.Workflow{"MockWorkflow": func() core.Workflow { return &MockWorkflow{} }}
 	wm = NewWorkflowManager(repo, &MockWorkflowActionRepo{}, nil, nil, nil, &registry, nil)
+	wm.queue = q
 
 	wm.pollAndRunWorkflows(context.Background())
 
@@ -107,8 +108,8 @@ func TestWorkerReportsEachFinishedRun(t *testing.T) {
 
 // Losing a claim to another node is normal with several nodes and must not write to the workflow's history.
 func TestPollWritesNoActionForALostClaim(t *testing.T) {
-	workflowQueue = make(chan core.Workflow, 10)
-	defer func() { close(workflowQueue) }()
+	q := make(chan core.Workflow, 10)
+	defer func() { close(q) }()
 
 	var actions []string
 	repo := &MockWorkflowRepo{
@@ -123,6 +124,7 @@ func TestPollWritesNoActionForALostClaim(t *testing.T) {
 	}}
 	registry := map[string]func() core.Workflow{"MockWorkflow": func() core.Workflow { return &MockWorkflow{} }}
 	wm := NewWorkflowManager(repo, actionRepo, nil, nil, nil, &registry, nil)
+	wm.queue = q
 
 	wm.pollAndRunWorkflows(context.Background())
 

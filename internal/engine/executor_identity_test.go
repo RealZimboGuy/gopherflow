@@ -33,10 +33,6 @@ func TestRegisterExecutorWritesCapacity(t *testing.T) {
 	t.Setenv(config.ENGINE_EXECUTOR_GROUP, "billing")
 	t.Setenv(config.ENGINE_EXECUTOR_SIZE, "7")
 
-	prevQueue := workflowQueue
-	workflowQueue = make(chan core.Workflow, 12)
-	t.Cleanup(func() { workflowQueue = prevQueue })
-
 	var saved *domain.Executor
 	execRepo := &MockExecutorRepo{
 		SaveFunc: func(e *domain.Executor) (int64, error) {
@@ -45,6 +41,7 @@ func TestRegisterExecutorWritesCapacity(t *testing.T) {
 		},
 	}
 	wm := NewWorkflowManager(nil, nil, execRepo, nil, nil, nil, nil)
+	wm.queue = make(chan core.Workflow, 12)
 
 	if !registerExecutorInstance(context.Background(), wm) {
 		t.Fatal("registerExecutorInstance reported failure")
