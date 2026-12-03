@@ -39,6 +39,28 @@
         </main>
     </div>
 </div>
+<!-- Floating value box for chart columns (elements carrying data-tip). It lives
+     outside the polled section so it survives the 15s refresh. -->
+<style>.chart-hit:hover { fill-opacity: .12; }</style>
+<div id="chart-tip" class="hidden fixed z-50 pointer-events-none bg-slate-800 text-white text-sm px-2 py-1 rounded shadow whitespace-nowrap"></div>
+<script>
+(function () {
+    var tip = document.getElementById('chart-tip');
+    function hide() { tip.classList.add('hidden'); }
+    document.addEventListener('mousemove', function (e) {
+        var el = e.target.closest ? e.target.closest('[data-tip]') : null;
+        if (!el) { hide(); return; }
+        tip.textContent = el.getAttribute('data-tip');
+        tip.classList.remove('hidden');
+        var x = e.clientX + 12, y = e.clientY - 34;
+        if (x + tip.offsetWidth > window.innerWidth - 8) { x = e.clientX - tip.offsetWidth - 12; }
+        if (y < 8) { y = e.clientY + 16; }
+        tip.style.left = x + 'px';
+        tip.style.top = y + 'px';
+    });
+    document.addEventListener('htmx:afterSwap', hide);
+})();
+</script>
 </body>
 </html>
 {{ end }}

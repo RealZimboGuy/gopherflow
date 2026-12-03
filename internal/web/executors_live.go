@@ -260,7 +260,11 @@ func buildExecutorsLiveVM(in executorsLiveInput) executorsLiveVM {
 	}
 	vm.RunsPerMin = roundDiv(clusterRuns5, 5)
 	vm.ThroughputSpark = sparklineSVG(cluster.runs, 28, sparkColor)
-	vm.ClusterChart = barChartSVG(cluster.runs, cluster.errs, 110)
+	minutes := make([]string, statSlots)
+	for i := range minutes {
+		minutes[i] = windowStart.Add(time.Duration(i) * time.Minute).Local().Format("15:04")
+	}
+	vm.ClusterChart = barChart(cluster.runs, cluster.errs, 130, minutes)
 
 	// Executing workflows grouped by node, longest in step (oldest Modified) first.
 	byNode := map[string][]domain.Workflow{}

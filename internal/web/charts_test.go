@@ -1,7 +1,7 @@
 package web
 
 import (
-	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -58,10 +58,27 @@ func TestSparklineColorSanitised(t *testing.T) {
 	}
 }
 
-func TestBarChartSVG(t *testing.T) {
-	s := string(barChartSVG([]int{2, 0, 4}, []int{0, 0, 1}, 40))
-	if !strings.HasPrefix(s, "<svg") {
-		t.Fatalf("want <svg: %s", s)
+func TestAxisTicks(t *testing.T) {
+	for max, want := range map[int][]int{
+		0:   {0, 1},
+		1:   {0, 1},
+		3:   {0, 1, 2, 3},
+		4:   {0, 1, 2, 3, 4},
+		7:   {0, 2, 4, 6, 8},
+		37:  {0, 10, 20, 30, 40},
+		100: {0, 50, 100},
+		950: {0, 500, 1000},
+	} {
+		if got := axisTicks(max); !slices.Equal(got, want) {
+			t.Errorf("axisTicks(%d) = %v, want %v", max, got, want)
+		}
+	}
+}
+
+func TestBarChart(t *testing.T) {
+	s := string(barChart([]int{2, 0, 4}, []int{0, 0, 1}, 40, []string{"10:00", "10:01", "10:02"}))
+	if !strings.Contains(s, "<svg") || !strings.HasSuffix(s, "</svg></div></div>") {
+		t.Fatalf("want a wrapped <svg>: %s", s)
 	}
 	if n := strings.Count(s, `fill="#06b6d4"`); n != 2 {
 		t.Errorf("want 2 cyan rects, got %d", n)
@@ -69,46 +86,56 @@ func TestBarChartSVG(t *testing.T) {
 	if n := strings.Count(s, `fill="#f87171"`); n != 1 {
 		t.Errorf("want 1 red rect, got %d", n)
 	}
-	if n := strings.Count(s, "<title>"); n != 2 {
-		t.Errorf("want one title per non-empty bar (2), got %d: %s", n, s)
-	}
-	for _, want := range []string{"<title>2 runs, 0 errors</title>", "<title>4 runs, 1 errors</title>"} {
+	// Every slot can be hovered, the empty one too.
+	for _, want := range []string{
+		`data-tip="10:00 · 2 runs, 0 errors"`,
+		`data-tip="10:01 · 0 runs, 0 errors"`,
+		`data-tip="10:02 · 4 runs, 1 error"`,
+	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q: %s", want, s)
 		}
 	}
+	// The y axis is labelled 0..4 and has a grid line per tick.
+	for _, tick := range []string{">0</span>", ">1</span>", ">4</span>"} {
+		if !strings.Contains(s, tick) {
+			t.Errorf("missing axis label %q: %s", tick, s)
+		}
+	}
+	if n := strings.Count(s, "<line"); n != 5 {
+		t.Errorf("want 5 grid lines, got %d", n)
+	}
 	assertNoNaN(t, s)
 
-	// Errors are a subset of runs: the tallest bar is the runs value alone, so
-	// 4 runs with 1 error fills the full height (36 of 40) and the red part
-	// sits on top of 3 runs of cyan.
-	s = string(barChartSVG([]int{4}, []int{1}, 40))
-	if !strings.Contains(s, `y="13.0" width="598.0" height="27.0" fill="#06b6d4"`) {
+	// Errors are a subset of runs: with a 0..4 axis in 40px (8px kept above the
+	// top tick) one run is 8px, so 4 runs with 1 error is 24px of cyan under 8px of red.
+	s = string(barChart([]int{4}, []int{1}, 40, nil))
+	if !strings.Contains(s, `y="16.0" width="598.0" height="24.0" fill="#06b6d4"`) {
 		t.Errorf("cyan part should be 3 of 4 runs tall: %s", s)
 	}
-	if !strings.Contains(s, `y="4.0" width="598.0" height="9.0" fill="#f87171"`) {
-		t.Errorf("red part should be 1 of 4 runs tall and end at the top: %s", s)
+	if !strings.Contains(s, `y="8.0" width="598.0" height="8.0" fill="#f87171"`) {
+		t.Errorf("red part should be 1 of 4 runs tall and end at the top tick: %s", s)
 	}
 	// All runs errored: no cyan, red fills the bar; errors above runs are clamped.
-	s = string(barChartSVG([]int{4}, []int{9}, 40))
-	if strings.Contains(s, `fill="#06b6d4"`) || !strings.Contains(s, `y="4.0" width="598.0" height="36.0" fill="#f87171"`) {
+	s = string(barChart([]int{4}, []int{9}, 40, nil))
+	if strings.Contains(s, `fill="#06b6d4"`) || !strings.Contains(s, `y="8.0" width="598.0" height="32.0" fill="#f87171"`) {
 		t.Errorf("all-error bar wrong: %s", s)
 	}
-	if !strings.Contains(s, "<title>4 runs, 4 errors</title>") {
-		t.Errorf("clamped tooltip wrong: %s", s)
+	if !strings.Contains(s, `data-tip="4 runs, 4 errors"`) {
+		t.Errorf("clamped tip wrong: %s", s)
+	}
+	// A label is escaped before it reaches the attribute.
+	s = string(barChart([]int{1}, nil, 40, []string{`"><b>`}))
+	if strings.Contains(s, `"><b>`) {
+		t.Errorf("label not escaped: %s", s)
 	}
 
-	s = string(barChartSVG([]int{1, 2}, nil, 40))
-	if !strings.Contains(s, "<rect") {
+	s = string(barChart([]int{1, 2}, nil, 40, nil))
+	if !strings.Contains(s, `fill="#06b6d4"`) {
 		t.Errorf("nil errs: %s", s)
 	}
 	assertNoNaN(t, s)
-
-	s = string(barChartSVG([]int{0, 0, 0}, []int{0, 0, 0}, 40))
-	assertNoNaN(t, s)
-	if !regexp.MustCompile(`^<svg.*</svg>$`).MatchString(s) {
-		t.Errorf("bad svg: %s", s)
-	}
-	assertNoNaN(t, string(barChartSVG(nil, nil, 40)))
-	assertNoNaN(t, string(barChartSVG([]int{3, -2}, []int{1}, 40)))
+	assertNoNaN(t, string(barChart([]int{0, 0, 0}, []int{0, 0, 0}, 40, nil)))
+	assertNoNaN(t, string(barChart(nil, nil, 40, nil)))
+	assertNoNaN(t, string(barChart([]int{3, -2}, []int{1}, 40, nil)))
 }

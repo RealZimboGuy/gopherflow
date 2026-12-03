@@ -177,12 +177,19 @@ func TestBuildVMChartEndsAtLastCompleteMinute(t *testing.T) {
 	if strings.Contains(chart, "50 runs") {
 		t.Errorf("current-minute row must not be in the chart: %s", chart)
 	}
-	if strings.Count(chart, "<title>") != 1 || !strings.Contains(chart, "7 runs, 0 errors") {
+	if strings.Count(chart, `fill="#06b6d4"`) != 1 || !strings.Contains(chart, "7 runs, 0 errors") {
 		t.Errorf("chart should hold only the previous minute's row: %s", chart)
 	}
 	// The previous minute's row is the last (rightmost) of 60 bars: x = 59*10 + 1.
 	if !strings.Contains(chart, `x="591.0"`) {
 		t.Errorf("previous minute is not the last slot: %s", chart)
+	}
+	// Each of the 60 minutes has a hover target naming its minute; the last is 11:59.
+	if n := strings.Count(chart, "data-tip="); n != 60 {
+		t.Errorf("want 60 hover targets, got %d", n)
+	}
+	if want := vmNow.Add(-time.Minute).Local().Format("15:04") + " · 7 runs, 0 errors"; !strings.Contains(chart, want) {
+		t.Errorf("missing tip %q: %s", want, chart)
 	}
 }
 
