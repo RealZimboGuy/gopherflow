@@ -155,7 +155,11 @@ func TestWorkflowUpdateNextActivationOffsetVariants(t *testing.T) {
 		t.Fatalf("Save: %v", err)
 	}
 
-	for _, offset := range []string{"30 minutes", "2 hours", "45 seconds", "not-an-interval", ""} {
+	if err := repo.UpdateNextActivationOffset(id, "not-an-interval"); err == nil {
+		t.Error(`UpdateNextActivationOffset("not-an-interval") = nil, want an error`)
+	}
+
+	for _, offset := range []string{"30 minutes", "2 hours", "45 seconds", "1 day", ""} {
 		t.Run(offset, func(t *testing.T) {
 			if err := repo.UpdateNextActivationOffset(id, offset); err != nil {
 				t.Fatalf("UpdateNextActivationOffset(%q): %v", offset, err)
