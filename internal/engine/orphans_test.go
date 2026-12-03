@@ -92,7 +92,7 @@ func TestWorkerReportsEachFinishedRun(t *testing.T) {
 	done := make(chan int64, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go Worker(ctx, 0, 1, &MockWorkflowRepo{}, &MockWorkflowActionRepo{}, queue, nil, func(id int64) { done <- id })
+	go Worker(ctx, 0, 1, &MockWorkflowRepo{}, &MockWorkflowActionRepo{}, queue, nil, nil, func(id int64) { done <- id })
 
 	queue <- &MockWorkflow{WorkflowData: domain.Workflow{ID: 42, State: "Step1"}, ShouldPanic: true}
 

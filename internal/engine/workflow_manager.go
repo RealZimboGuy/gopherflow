@@ -38,6 +38,12 @@ type WorkflowManager struct {
 	inFlight   map[int64]struct{} // workflows this node has claimed and not yet finished running
 
 	queue chan core.Workflow // claimed workflows waiting for a worker; made in StartEngine from ENGINE_BATCH_SIZE
+
+	workers   sync.WaitGroup     // running worker goroutines
+	runningMu sync.Mutex         // guards running
+	running   map[int64]struct{} // workflows a worker is running right now
+	bgDone    <-chan struct{}    // closed when the heartbeat and stats loops have stopped
+	done      chan struct{}      // closed when the engine has stopped; see Done
 }
 
 // MarkBuiltIn records that the framework itself registered the workflow type name, so operators
@@ -131,6 +137,7 @@ func NewWorkflowManager(workflowRepo WorkflowRepo, workflowActionRepo WorkflowAc
 		stats:              NewStatsCollector(),
 		wakeup:             make(chan struct{}, 1),
 		clock:              clock,
+		done:               make(chan struct{}),
 	}
 }
 
@@ -149,7 +156,7 @@ func (wm *WorkflowManager) StartEngine(ctx context.Context, pollInterval time.Du
 
 	// Register this executor instance, then report its load and stats until ctx is cancelled
 	if registerExecutorInstance(ctx, wm) {
-		wm.startBackgroundLoops(ctx, heartbeatInterval, statsFlushInterval(), statsCleanupInterval)
+		wm.bgDone = wm.startBackgroundLoops(ctx, heartbeatInterval, statsFlushInterval(), statsCleanupInterval)
 	}
 
 	registerWorkflowDefinitions(ctx, wm)
@@ -159,11 +166,7 @@ func (wm *WorkflowManager) StartEngine(ctx context.Context, pollInterval time.Du
 
 	// log starting and number of workers
 	slog.Info("Starting workflow engine", "workers", config.GetSystemSettingInteger(config.ENGINE_EXECUTOR_SIZE), "queue_size", queueSize)
-	for i := 0; i < config.GetSystemSettingInteger(config.ENGINE_EXECUTOR_SIZE); i++ {
-		//create a new context for each worker
-		workerContext := context.WithValue(ctx, core.CtxKeyWorkerId, i)
-		go Worker(workerContext, i, wm.executorID, wm.WorkflowRepo, wm.WorkflowActionRepo, wm.queue, wm.stats, wm.unhold)
-	}
+	wm.startWorkers(ctx, config.GetSystemSettingInteger(config.ENGINE_EXECUTOR_SIZE))
 
 	slog.Info("Workflow engine started", "poll_interval", pollInterval.String())
 
@@ -171,6 +174,7 @@ func (wm *WorkflowManager) StartEngine(ctx context.Context, pollInterval time.Du
 		select {
 		case <-ctx.Done():
 			slog.InfoContext(ctx, "Workflow engine stopping due to context cancel")
+			wm.drain()
 			return
 		case <-ticker.C:
 			wm.pollAndRunWorkflows(ctx)

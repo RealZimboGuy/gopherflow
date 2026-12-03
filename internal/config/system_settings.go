@@ -21,6 +21,7 @@ const WEB_SESSION_EXPIRY_HOURS = "GFLOW_WEB_SESSION_EXPIRY_HOURS"
 const WEB_COOKIE_SECURE = "GFLOW_WEB_COOKIE_SECURE"                     //auto (default): Secure over HTTPS or behind an HTTPS proxy; true or false forces it
 const ENGINE_STATS_RETENTION_DAYS = "GFLOW_ENGINE_STATS_RETENTION_DAYS" //days of executor_stats rows to keep
 const ENGINE_STATS_FLUSH_INTERVAL = "GFLOW_ENGINE_STATS_FLUSH_INTERVAL" //how often each executor writes an executor_stats row
+const ENGINE_SHUTDOWN_TIMEOUT = "GFLOW_ENGINE_SHUTDOWN_TIMEOUT"         //how long a stopping node waits for running workflows to finish their state, default 30s
 const MAINTENANCE_ENABLED = "GFLOW_MAINTENANCE_ENABLED"                 //run the built-in maintenance (archive) workflow, default true
 
 const DATABASE_TYPE_POSTGRES = "POSTGRES"
@@ -84,6 +85,9 @@ func GetSystemSettingString(settingKey string) string {
 	}
 	if settingKey == ENGINE_STATS_FLUSH_INTERVAL {
 		return "60s"
+	}
+	if settingKey == ENGINE_SHUTDOWN_TIMEOUT {
+		return "30s"
 	}
 	if settingKey == MAINTENANCE_ENABLED {
 		return "true"

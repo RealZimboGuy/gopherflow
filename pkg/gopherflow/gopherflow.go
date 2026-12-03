@@ -170,13 +170,22 @@ func (a *App) Run(ctx context.Context) error {
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 
-	// Graceful shutdown
+	// Graceful shutdown: stop taking HTTP requests, let the engine drain (running states finish, unstarted
+	// claims are handed back), then close the database. Run returns only when all of that is done.
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			slog.Error("Server shutdown error", "error", err)
+		}
+		engineWait := durationSetting(config.ENGINE_SHUTDOWN_TIMEOUT, 30*time.Second) + 10*time.Second
+		select {
+		case <-a.Manager.Done():
+		case <-time.After(engineWait):
+			slog.Warn("Engine did not stop in time; closing the database anyway", "waited", engineWait.String())
 		}
 		a.Shutdown()
 	}()
@@ -185,7 +194,17 @@ func (a *App) Run(ctx context.Context) error {
 	if err != nil && err != http.ErrServerClosed {
 		return err
 	}
+	<-shutdownDone
 	return nil
+}
+
+// durationSetting reads a Go duration setting, falling back when it is unset, unreadable or not positive.
+func durationSetting(key string, fallback time.Duration) time.Duration {
+	d, err := time.ParseDuration(config.GetSystemSettingString(key))
+	if err != nil || d <= 0 {
+		return fallback
+	}
+	return d
 }
 
 // InvalidCreateError is returned by StartWorkflow for a request that can never succeed as sent.

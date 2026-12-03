@@ -357,6 +357,15 @@ state must tolerate being run twice.
   `5m`, how long the row must be untouched). A long-running state is never
   released by this check, however long it takes.
 
+**Stopping a node.** When the context passed to `app.Run` is cancelled (for
+example on `SIGTERM` during a deploy), the node stops claiming work, lets each
+running workflow finish its current state and save the result, and hands back
+every workflow it had claimed but not started, so other nodes pick those up at
+once instead of after the repair delay. `Run` returns once that is done and the
+database is closed. A state still running after `GFLOW_ENGINE_SHUTDOWN_TIMEOUT`
+(default `30s`) is left for the repair service. Give your container a stop
+grace period a little longer than this timeout.
+
 A node skips workflows whose type it has not registered and leaves them for a
 node that has, so nodes running different versions can share a database during
 a rolling deploy.
