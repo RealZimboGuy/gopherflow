@@ -3,6 +3,7 @@ package gopherflow
 import (
 	"context"
 	"database/sql"
+	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/models"
 	"io/fs"
 	"log"
 	"log/slog"
@@ -185,6 +186,27 @@ func (a *App) Run(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// InvalidCreateError is returned by StartWorkflow for a request that can never succeed as sent.
+type InvalidCreateError = engine.InvalidCreateError
+
+// StartWorkflow creates a workflow from Go code, the same way POST /api/workflows does, and wakes the engine
+// so it runs without waiting for the next poll. It is idempotent on the external id: when a workflow with
+// req.ExternalID already exists, its id is returned and nothing is created. A username stored in ctx under
+// core.CtxKeyUsername is recorded in the state variable createdBy.
+//
+// An invalid request (missing field, unknown or built-in workflow type, unreadable nextActivationOffset)
+// returns an *InvalidCreateError; any other error comes from the database.
+func (a *App) StartWorkflow(ctx context.Context, req models.CreateWorkflowRequest) (int64, error) {
+	id, created, err := a.Manager.CreateWorkflow(ctx, req)
+	if err != nil {
+		return 0, err
+	}
+	if created {
+		a.Manager.Wakeup()
+	}
+	return id, nil
 }
 
 // Shutdown closes the database connection and resets the default HTTP mux. It

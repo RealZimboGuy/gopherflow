@@ -136,111 +136,21 @@ func (c *WorkflowsController) handleCreateWorkflow(w http.ResponseWriter, r *htt
 }
 
 // BuiltInCreateMessage is returned when someone tries to create an instance of a framework-owned workflow by hand.
-const BuiltInCreateMessage = "gopherflowMaintenance is managed by GopherFlow and cannot be created manually"
+// BuiltInCreateMessage is the 400 body for an attempt to create the built-in maintenance workflow.
+const BuiltInCreateMessage = engine.BuiltInCreateMessage
 
+// validateCreateWorkflow checks a create request against this node's registry; the error is a 400.
 func (c *WorkflowsController) validateCreateWorkflow(ctx context.Context, req models.CreateWorkflowRequest) error {
-	if err := validateCreateWorkflow(ctx, req); err != nil {
-		return err
-	}
-	if c.WorkflowManager.IsBuiltInWorkflow(req.WorkflowType) {
-		return errors.New(BuiltInCreateMessage)
-	}
-	return nil
+	return c.WorkflowManager.ValidateCreate(req)
 }
 
+// validateCreateWorkflow checks the fields of a create request that need no registry.
 func validateCreateWorkflow(ctx context.Context, req models.CreateWorkflowRequest) error {
-	// Validate required fields
-	if req.ExternalID == "" || req.ExecutorGroup == "" || req.WorkflowType == "" || req.BusinessKey == "" {
-		return errors.New("externalId, executorGroup, workflowType and businessKey are required")
-	}
-	if req.NextActivationOffset != "" {
-		if _, err := repository.ParsePostgresInterval(req.NextActivationOffset); err != nil {
-			return fmt.Errorf("nextActivationOffset: %w", err)
-		}
-	}
-	return nil
+	return engine.ValidateCreateRequest(req)
 }
 
 func createWorkflow(ctx context.Context, c *WorkflowsController, req models.CreateWorkflowRequest) (int64, error) {
-	// Validate workflow type exists via engine registry and get initial stateA
-
-	slog.InfoContext(ctx, "Creating workflow", "externalId", req.ExternalID, "businessKey", req.BusinessKey, "workflowType", req.WorkflowType)
-
-	//add the username of the creating user to the workflow statevars
-	if userName := ctx.Value(core.CtxKeyUsername); userName != nil {
-		if s, ok := userName.(string); ok && s != "" {
-			if req.StateVars == nil {
-				req.StateVars = make(map[string]string)
-			}
-			req.StateVars["createdBy"] = s
-		}
-	}
-
-	wfInstance, err := engine.CreateWorkflowInstance(c.WorkflowManager, req.WorkflowType)
-	if err != nil {
-		return 0, err
-	}
-	initialState := wfInstance.InitialState()
-
-	//if the external id is a duplicate, we return the existing workflow
-	existing, _ := c.WorkflowRepo.FindByExternalId(req.ExternalID)
-	if existing != nil {
-		slog.WarnContext(ctx, "Workflow already exists", "externalId", req.ExternalID)
-		return existing.ID, nil
-	}
-
-	// Serialize state vars
-	var stateVarsJSON string
-	if req.StateVars != nil {
-		b, err := json.Marshal(req.StateVars)
-		if err != nil {
-			return 0, err
-		}
-		stateVarsJSON = string(b)
-	}
-
-	now := time.Now().UTC()
-	var nextActivation time.Time
-	if req.NextActivation != nil {
-		nextActivation = *req.NextActivation
-	} else if req.NextActivationOffset != "" {
-		dur, err := repository.ParsePostgresInterval(req.NextActivationOffset)
-		if err != nil {
-			return 0, fmt.Errorf("nextActivationOffset: %w", err)
-		}
-		nextActivation = now.Add(dur)
-	} else {
-		// default to NOW if not specified
-		nextActivation = now
-	}
-
-	wf := &domain.Workflow{
-		Status:         "NEW",
-		ExecutionCount: 0,
-		RetryCount:     0,
-		Created:        now,
-		Modified:       now,
-		NextActivation: sql.NullTime{Time: nextActivation, Valid: true},
-		Started:        sql.NullTime{},
-		ExecutorGroup:  req.ExecutorGroup,
-		WorkflowType:   req.WorkflowType,
-		ExternalID:     req.ExternalID,
-		BusinessKey:    req.BusinessKey,
-		State:          initialState,
-	}
-	if stateVarsJSON != "" {
-		wf.StateVars.String = stateVarsJSON
-		wf.StateVars.Valid = true
-	}
-
-	id, err := c.WorkflowRepo.Save(wf)
-	if repository.IsDuplicateKey(err) {
-		// Another create with the same external id got in first: return that workflow, as above.
-		if existing, findErr := c.WorkflowRepo.FindByExternalId(req.ExternalID); findErr == nil && existing != nil {
-			slog.WarnContext(ctx, "Workflow already exists", "externalId", req.ExternalID)
-			return existing.ID, nil
-		}
-	}
+	id, _, err := c.WorkflowManager.CreateWorkflow(ctx, req)
 	return id, err
 }
 

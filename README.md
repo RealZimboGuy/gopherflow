@@ -630,6 +630,31 @@ func main() {
 }
 ```
 
+### Starting a workflow from Go
+
+`app.StartWorkflow` creates a workflow the same way `POST /api/workflows` does,
+without going over HTTP, and wakes the engine so it runs straight away. It is
+idempotent on the external id: calling it again with the same `ExternalID`
+returns the existing workflow's id and creates nothing.
+
+```go
+id, err := app.StartWorkflow(ctx, models.CreateWorkflowRequest{
+	ExternalID:    "order-1234",
+	ExecutorGroup: "default",
+	WorkflowType:  "GetIpWorkflow",
+	BusinessKey:   "order-1234",
+	StateVars:     map[string]string{"customer": "42"},
+	// Optional: NextActivation (a time) or NextActivationOffset ("2 hours", "1 day").
+})
+var invalid *gopherflow.InvalidCreateError
+if errors.As(err, &invalid) {
+	// a missing field, an unknown workflow type or an unreadable offset
+}
+```
+
+Call it any time after `gopherflow.Setup`; the workflow runs once `app.Run` is
+running.
+
 ### Example: Spawning Children
 
 In your parent workflow state transition:

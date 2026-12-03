@@ -379,7 +379,7 @@ func TestCreateWorkflowLosingTheRaceReturnsExistingID(t *testing.T) {
 		t.Fatalf("first create: %d %s", w1.Code, w1.Body.String())
 	}
 
-	rc.Ctrl.WorkflowRepo = &raceRepo{WorkflowRepo: rc.Ctrl.WorkflowRepo, misses: 1}
+	rc.Ctrl.WorkflowManager.WorkflowRepo = &raceRepo{WorkflowRepo: rc.Ctrl.WorkflowManager.WorkflowRepo, misses: 1}
 	w := httptest.NewRecorder()
 	rc.Ctrl.handleCreateWorkflow(w, postJSON(t, "/api/workflows", validCreateRequest("ext-race")))
 
