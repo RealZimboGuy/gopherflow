@@ -47,10 +47,14 @@ func TestStartupAppAndRepairWorkflow(t *testing.T) {
 				}
 			},
 		}
+		// The workflow stays mid-state when the first app stops; do not wait the default 30s for it.
+		t.Setenv("GFLOW_ENGINE_SHUTDOWN_TIMEOUT", "1s")
 		app := gopherflow.SetupWithClock(workflowRegistry, clock)
 
 		// Start the app in a goroutine so it doesn't block
+		run1Done := make(chan struct{})
 		go func() {
+			defer close(run1Done)
 			if err := app.Run(appCtx); err != nil {
 				slog.Error("Engine exited with error", "error", err)
 			}
@@ -111,8 +115,9 @@ func TestStartupAppAndRepairWorkflow(t *testing.T) {
 		app.Shutdown()
 		cancel()
 
-		// Give time for resources to be properly released
-		time.Sleep(500 * time.Millisecond)
+		// Wait for the first app's Run to return: it resets http.DefaultServeMux on the way out, which would
+		// remove the routes of the app started below.
+		<-run1Done
 
 		// Make sure we use the same port for the restarted app
 		os.Setenv("HTTP_ADDR", ":"+strconv.Itoa(port))
@@ -122,11 +127,14 @@ func TestStartupAppAndRepairWorkflow(t *testing.T) {
 
 		appCtx2, cancel2 := context.WithCancel(t.Context())
 		// Start the app in a goroutine so it doesn't block
+		run2Done := make(chan struct{})
 		go func() {
+			defer close(run2Done)
 			if err := app.Run(appCtx2); err != nil {
 				slog.Error("Engine exited with error", "error", err)
 			}
 		}()
+		t.Cleanup(func() { cancel2(); <-run2Done })
 		common.WaitForHTTP(t, port)
 
 		// Wait for the HTTP server to be ready

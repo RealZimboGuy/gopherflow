@@ -33,11 +33,7 @@ func TestConcurrentCreateSameExternalID(t *testing.T) {
 		app := gopherflow.SetupWithClock(map[string]func() core.Workflow{
 			"QuickWorkflow": func() core.Workflow { return &common.QuickWorkflow{} },
 		}, clock)
-		go func() {
-			if err := app.Run(t.Context()); err != nil {
-				slog.Error("Engine exited with error", "error", err)
-			}
-		}()
+		common.RunApp(t, app)
 		common.WaitForHTTP(t, port)
 
 		db, err := sql.Open("postgres", os.Getenv("GFLOW_DATABASE_URL"))

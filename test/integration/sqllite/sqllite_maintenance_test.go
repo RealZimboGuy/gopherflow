@@ -29,11 +29,7 @@ func TestMaintenanceAndArchive(t *testing.T) {
 		}
 		app := gopherflow.SetupWithClock(workflowRegistry, clock)
 
-		go func() {
-			if err := app.Run(t.Context()); err != nil {
-				slog.Error("Engine exited with error", "error", err)
-			}
-		}()
+		common.RunApp(t, app)
 		common.WaitForHTTP(t, port)
 
 		dsn := os.Getenv("GFLOW_DATABASE_SQLLITE_FILE_NAME") + "?_busy_timeout=10000"

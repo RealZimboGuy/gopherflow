@@ -43,6 +43,7 @@ func TestParentChildWorkflows(t *testing.T) {
 				ExecutorGroup:  "DEFAULT",
 				WorkflowType:   "ParentWorkflow",
 				BusinessKey:    "parent-1",
+				ExternalID:     "parent-1-ext",
 				State:          "Init",
 				StateVars:      sql.NullString{String: "{}", Valid: true},
 			}
@@ -121,6 +122,7 @@ func TestParentChildWorkflows(t *testing.T) {
 				ExecutorGroup:  "DEFAULT",
 				WorkflowType:   "ParentWorkflow",
 				BusinessKey:    "parent-2",
+				ExternalID:     "parent-2-ext",
 				State:          "Init",
 				StateVars:      sql.NullString{String: "{}", Valid: true},
 			}
@@ -212,6 +214,7 @@ func TestParentChildWorkflows(t *testing.T) {
 				ExecutorGroup:  "DEFAULT",
 				WorkflowType:   "ParentWorkflow",
 				BusinessKey:    "parent-3",
+				ExternalID:     "parent-3-ext",
 				State:          "WaitForChildren",
 				StateVars:      sql.NullString{String: "{}", Valid: true},
 			}

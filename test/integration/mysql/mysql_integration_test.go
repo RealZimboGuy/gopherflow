@@ -33,11 +33,7 @@ func TestStartupAppAndGetExecutor(t *testing.T) {
 		app := gopherflow.SetupWithClock(workflowRegistry, clock)
 
 		// Start the app in a goroutine so it doesn't block
-		go func() {
-			if err := app.Run(t.Context()); err != nil {
-				slog.Error("Engine exited with error", "error", err)
-			}
-		}()
+		common.RunApp(t, app)
 		common.WaitForHTTP(t, port)
 
 		//wait 3 seconds
@@ -87,11 +83,7 @@ func TestExecutorStatsRecorded(t *testing.T) {
 		}
 		app := gopherflow.SetupWithClock(workflowRegistry, clock)
 
-		go func() {
-			if err := app.Run(t.Context()); err != nil {
-				slog.Error("Engine exited with error", "error", err)
-			}
-		}()
+		common.RunApp(t, app)
 		common.WaitForHTTP(t, port)
 
 		dsn := strings.TrimPrefix(os.Getenv("GFLOW_DATABASE_URL"), "mysql://")
