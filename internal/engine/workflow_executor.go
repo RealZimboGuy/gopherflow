@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/RealZimboGuy/gopherflow/internal/repository"
 	"log/slog"
 	"reflect"
 	"runtime/debug"
@@ -159,6 +160,14 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 		if !valid {
 			_, _ = wa.Save(&domain.WorkflowAction{WorkflowID: w.GetWorkflowData().ID, ExecutorID: executorID, ExecutionCount: w.GetWorkflowData().RetryCount, Type: "ERROR", Name: "Invalid Transition", Text: "transition is not allowed", DateTime: time.Now()})
 			panic(fmt.Sprintf("invalid state transition from %s to %s", currentState, nextState))
+		}
+		// An offset nobody can read is a bug in the workflow: stop here, before the state changes,
+		// rather than schedule the next run at a time the author did not mean.
+		if ns.NextExecutionOffset != "" {
+			if _, err := repository.ParsePostgresInterval(ns.NextExecutionOffset); err != nil {
+				_, _ = wa.Save(&domain.WorkflowAction{WorkflowID: w.GetWorkflowData().ID, ExecutorID: executorID, ExecutionCount: w.GetWorkflowData().RetryCount, Type: "ERROR", Name: currentState, Text: fmt.Sprintf("invalid NextExecutionOffset %q: %v", ns.NextExecutionOffset, err), DateTime: time.Now()})
+				panic(fmt.Sprintf("invalid NextExecutionOffset %q from state %s: %v", ns.NextExecutionOffset, currentState, err))
+			}
 		}
 
 		slog.InfoContext(ctx, "Transitioning state", "from", currentState, "to", nextState, "worker_id", workerID)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -394,5 +395,48 @@ func TestRunWorkflow_NilNextStateWithErrorIsRetried(t *testing.T) {
 		if s == "ERROR" {
 			t.Error("a state returning (nil, err) put the workflow in ERROR; want a retry")
 		}
+	}
+}
+
+// badOffsetWorkflow returns an offset nobody can read from Step1.
+type badOffsetWorkflow struct{ MockWorkflow }
+
+func (m *badOffsetWorkflow) Step1(ctx context.Context) (models.NextState, error) {
+	return models.NextState{Name: string(models.StateEnd), NextExecutionOffset: "1 fortnight"}, nil
+}
+
+func TestInvalidOffsetMarksError(t *testing.T) {
+	var statuses, states []string
+	repo := &MockWorkflowRepo{
+		UpdateWorkflowStatusFunc: func(id int64, status string) error { statuses = append(statuses, status); return nil },
+		UpdateStateFunc:          func(id int64, state string) error { states = append(states, state); return nil },
+	}
+	var errorTexts []string
+	actionRepo := &MockWorkflowActionRepo{SaveFunc: func(a *domain.WorkflowAction) (int64, error) {
+		if a.Type == "ERROR" {
+			errorTexts = append(errorTexts, a.Text)
+		}
+		return 1, nil
+	}}
+	wf := &badOffsetWorkflow{MockWorkflow{WorkflowData: domain.Workflow{ID: 1, State: "Step1"}}}
+
+	RunWorkflow(context.Background(), wf, repo, actionRepo, 1, "worker1", nil)
+
+	if len(statuses) == 0 || statuses[len(statuses)-1] != "ERROR" {
+		t.Fatalf("statuses = %v, want last ERROR", statuses)
+	}
+	for _, s := range states {
+		if s == string(models.StateEnd) {
+			t.Fatalf("workflow moved to %s despite an unreadable offset", s)
+		}
+	}
+	found := false
+	for _, txt := range errorTexts {
+		if strings.Contains(txt, `invalid NextExecutionOffset "1 fortnight"`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no ERROR action naming the offset; got %v", errorTexts)
 	}
 }

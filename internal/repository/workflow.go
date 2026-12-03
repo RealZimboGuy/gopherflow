@@ -352,16 +352,9 @@ func (r *WorkflowRepository) UpdateNextActivationOffset(id int64, offset string)
 	//	_, err := r.db.Exec(query, offset, id)
 	//	return err
 	//}
-	// Non-Postgres: compute next_activation in Go
-	var dur time.Duration
-	var err error
-	dur, err = ParsePostgresInterval(offset)
+	dur, err := ParsePostgresInterval(offset)
 	if err != nil {
-		// try to parse as integer minutes from string like "5" or "5 minutes"
-		mins := 0
-		// A parse failure leaves mins at 0, which is the intended fallback.
-		_, _ = fmt.Sscanf(offset, "%d", &mins)
-		dur = time.Duration(mins) * time.Minute
+		return err
 	}
 	next := time.Now().UTC().Add(dur)
 	query := `
@@ -373,43 +366,57 @@ func (r *WorkflowRepository) UpdateNextActivationOffset(id int64, offset string)
 	return err
 }
 
-// ParsePostgresInterval converts a PostgreSQL interval string to time.Duration
+// intervalPart matches one number and unit, such as "2 days" or "30s".
+var intervalPart = regexp.MustCompile(`(?i)^\s*(-?\d+(?:\.\d*)?)\s*(weeks|week|w|days|day|d|hours|hour|h|minutes|minute|m|milliseconds|millisecond|ms|seconds|second|s)\b`)
+
+// bareMinutes matches a plain number, which has always meant minutes.
+var bareMinutes = regexp.MustCompile(`^\s*(-?\d+)\s*$`)
+
+// ParsePostgresInterval converts an interval such as "1 day 2 hours", "30 seconds" or "5" (minutes)
+// to a time.Duration. Units are weeks, days, hours, minutes, seconds and milliseconds, in long or
+// short form. Any text it does not understand is an error, so a typo never schedules the wrong time.
 func ParsePostgresInterval(interval string) (time.Duration, error) {
 	interval = strings.TrimSpace(interval)
 	if interval == "" {
 		return 0, nil
 	}
-
-	// Regex to capture number + unit (hours, minutes, seconds, milliseconds)
-	re := regexp.MustCompile(`(?i)(-?\d+(?:\.\d*)?)\s*(hour|hours|minute|minutes|second|seconds|ms|millisecond|milliseconds)`)
-	matches := re.FindAllStringSubmatch(interval, -1)
-	if matches == nil {
-		return 0, fmt.Errorf("invalid interval format: %s", interval)
+	if m := bareMinutes.FindStringSubmatch(interval); m != nil {
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			return 0, fmt.Errorf("invalid interval %q: %w", interval, err)
+		}
+		return time.Duration(n) * time.Minute, nil
 	}
 
 	var total time.Duration
-
-	for _, m := range matches {
-		valueStr, unit := m[1], strings.ToLower(m[2])
-		value, err := strconv.ParseFloat(valueStr, 64)
+	rest := interval
+	for strings.TrimSpace(rest) != "" {
+		m := intervalPart.FindStringSubmatchIndex(rest)
+		if m == nil {
+			return 0, fmt.Errorf("invalid interval %q: cannot read %q (units: weeks, days, hours, minutes, seconds, ms)", interval, strings.TrimSpace(rest))
+		}
+		value, err := strconv.ParseFloat(rest[m[2]:m[3]], 64)
 		if err != nil {
-			return 0, fmt.Errorf("invalid number in interval: %s", valueStr)
+			return 0, fmt.Errorf("invalid number in interval %q: %w", interval, err)
 		}
-
-		switch unit {
-		case "hour", "hours":
-			total += time.Duration(value * float64(time.Hour))
-		case "minute", "minutes":
-			total += time.Duration(value * float64(time.Minute))
-		case "second", "seconds":
-			total += time.Duration(value * float64(time.Second))
-		case "ms", "millisecond", "milliseconds":
-			total += time.Duration(value * float64(time.Millisecond))
-		default:
-			return 0, fmt.Errorf("unknown unit in interval: %s", unit)
+		var unit time.Duration
+		switch strings.ToLower(rest[m[4]:m[5]]) {
+		case "week", "weeks", "w":
+			unit = 7 * 24 * time.Hour
+		case "day", "days", "d":
+			unit = 24 * time.Hour
+		case "hour", "hours", "h":
+			unit = time.Hour
+		case "minute", "minutes", "m":
+			unit = time.Minute
+		case "second", "seconds", "s":
+			unit = time.Second
+		default: // ms, millisecond, milliseconds
+			unit = time.Millisecond
 		}
+		total += time.Duration(value * float64(unit))
+		rest = rest[m[1]:]
 	}
-
 	return total, nil
 }
 

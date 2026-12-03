@@ -46,8 +46,38 @@ func TestParsePostgresInterval(t *testing.T) {
 	}
 }
 
+func TestParsePostgresIntervalUnits(t *testing.T) {
+	tests := []struct {
+		in   string
+		want time.Duration
+	}{
+		{"1 day", 24 * time.Hour},
+		{"2 days 3 hours", 51 * time.Hour},
+		{"1 week", 168 * time.Hour},
+		{"2 weeks", 336 * time.Hour},
+		{"3d", 72 * time.Hour},
+		{"1w", 168 * time.Hour},
+		{"5", 5 * time.Minute}, // a bare number has always meant minutes
+		{"30 seconds", 30 * time.Second},
+		{"1.5 hours", 90 * time.Minute},
+		{"500 ms", 500 * time.Millisecond},
+		{"", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			got, err := ParsePostgresInterval(tt.in)
+			if err != nil {
+				t.Fatalf("ParsePostgresInterval(%q) returned error: %v", tt.in, err)
+			}
+			if got != tt.want {
+				t.Errorf("ParsePostgresInterval(%q) = %v, want %v", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestParsePostgresIntervalInvalid(t *testing.T) {
-	for _, in := range []string{"tomorrow", "5", "abc", "5 fortnights"} {
+	for _, in := range []string{"tomorrow", "abc", "5 fortnights", "1 fortnight", "1 day 3 fortnights", "soon", "5 minutes later"} {
 		t.Run(in, func(t *testing.T) {
 			if _, err := ParsePostgresInterval(in); err == nil {
 				t.Errorf("ParsePostgresInterval(%q) = nil error, want an error", in)
