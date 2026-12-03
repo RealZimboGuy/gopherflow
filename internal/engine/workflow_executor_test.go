@@ -617,3 +617,87 @@ func TestInMemoryStateFollowsTransitions(t *testing.T) {
 		t.Errorf("state seen in Step1 = %q, want Step1", e.seen)
 	}
 }
+
+// fanIn spawns a child in Spawn with no offset (so Wait runs in the same run) and waits for it in Wait.
+type fanIn struct {
+	core.BaseWorkflow
+	waitResult string
+}
+
+func (f *fanIn) Description() string                  { return "fan-in" }
+func (f *fanIn) InitialState() string                 { return "Spawn" }
+func (f *fanIn) GetWorkflowData() *domain.Workflow    { return f.WorkflowState }
+func (f *fanIn) GetStateVariables() map[string]string { return f.StateVariables }
+func (f *fanIn) GetRetryConfig() models.RetryConfig {
+	return models.RetryConfig{MaxRetryCount: 1, RetryIntervalMin: time.Second, RetryIntervalMax: time.Second}
+}
+func (f *fanIn) StateTransitions() map[string][]string {
+	return map[string][]string{"Spawn": {"Wait"}, "Wait": {"Wait", "Done"}}
+}
+func (f *fanIn) GetAllStates() []models.WorkflowState {
+	return []models.WorkflowState{{Name: "Spawn", StateType: models.StateStart}, {Name: "Wait", StateType: models.StateNormal}, {Name: "Done", StateType: models.StateEnd}}
+}
+func (f *fanIn) Spawn(ctx context.Context) (*models.NextState, error) {
+	return &models.NextState{Name: "Wait", ChildWorkflows: []models.ChildWorkflowRequest{{WorkflowType: "MockWorkflow", BusinessKey: "c"}}}, nil
+}
+func (f *fanIn) Wait(ctx context.Context) (*models.NextState, error) {
+	ns := f.WaitForChildren("Done", "", "1 hour")
+	f.waitResult = ns.Name
+	return ns, nil
+}
+
+// repoWithChildren stores saved children and returns them from GetChildrenByParentID.
+func repoWithChildren() *MockWorkflowRepo {
+	var children []domain.Workflow
+	repo := &MockWorkflowRepo{}
+	repo.SaveFunc = func(wf *domain.Workflow) (int64, error) {
+		wf.ID = int64(100 + len(children))
+		children = append(children, *wf)
+		return wf.ID, nil
+	}
+	repo.FindByIDFunc = func(id int64) (*domain.Workflow, error) {
+		for i := range children {
+			if children[i].ID == id {
+				return &children[i], nil
+			}
+		}
+		return nil, sql.ErrNoRows
+	}
+	repo.GetChildrenByParentIDFunc = func(int64, bool) (*[]domain.Workflow, error) {
+		out := append([]domain.Workflow{}, children...)
+		return &out, nil
+	}
+	return repo
+}
+
+// A wait state reached in the same run as the spawn must see the new children, not the empty list loaded at
+// the start of the run.
+func TestWaitForChildrenSeesChildrenSpawnedInSameRun(t *testing.T) {
+	f := &fanIn{}
+	f.Setup(&domain.Workflow{ID: 7, State: "Spawn"})
+	RunWorkflow(context.Background(), f, repoWithChildren(), &MockWorkflowActionRepo{}, 1, "w", nil)
+	if f.waitResult != "Wait" {
+		t.Errorf("WaitForChildren moved to %q with a child still NEW; want to stay in Wait", f.waitResult)
+	}
+}
+
+// A workflow stored without a state (as the executor creates children) starts in its initial state, and
+// that state must see itself as the current one.
+func TestFirstRunWithoutStoredStateSeesInitialState(t *testing.T) {
+	s := &startEcho{MockWorkflow: MockWorkflow{WorkflowData: domain.Workflow{ID: 1}}}
+	RunWorkflow(context.Background(), s, &MockWorkflowRepo{}, &MockWorkflowActionRepo{}, 1, "w", nil)
+	if s.startSeen != string(models.StateStart) {
+		t.Errorf("state seen in the initial state = %q, want %q", s.startSeen, models.StateStart)
+	}
+}
+
+// startEcho records the workflow's in-memory state when its initial state runs.
+type startEcho struct {
+	MockWorkflow
+	startSeen string
+}
+
+func (s *startEcho) Start(ctx context.Context) (models.NextState, error) {
+	s.startSeen = s.WorkflowData.State
+	return models.NextState{Name: "Step1"}, nil
+}

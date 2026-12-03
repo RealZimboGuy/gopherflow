@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/RealZimboGuy/gopherflow/internal/workflows"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow"
@@ -11,8 +14,12 @@ import (
 
 func main() {
 
+	// Cancel on Ctrl-C or SIGTERM (docker stop, a Kubernetes deploy) so running states finish and queued
+	// work is handed back before the process exits.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	//you may do your own logger setup here or use this default one with slog
-	ctx := context.Background()
 
 	gopherflow.SetupLogger(slog.LevelInfo)
 

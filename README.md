@@ -357,18 +357,32 @@ state must tolerate being run twice.
   `5m`, how long the row must be untouched). A long-running state is never
   released by this check, however long it takes.
 
-**Stopping a node.** When the context passed to `app.Run` is cancelled (for
-example on `SIGTERM` during a deploy), the node stops claiming work, lets each
+**Stopping a node.** When the context passed to `app.Run` is cancelled, the node stops claiming work, lets each
 running workflow finish its current state and save the result, and hands back
 every workflow it had claimed but not started, so other nodes pick those up at
 once instead of after the repair delay. `Run` returns once that is done and the
 database is closed. A state still running after `GFLOW_ENGINE_SHUTDOWN_TIMEOUT`
 (default `30s`) is left for the repair service. Give your container a stop
-grace period a little longer than this timeout.
+grace period a little longer than this timeout. Go does not cancel the context
+on `SIGTERM` by itself: create it with `signal.NotifyContext(ctx, os.Interrupt,
+syscall.SIGTERM)` as in the [main function](#main-function) example. The
+`gopherflow` binary and Docker image already do.
 
 A node skips workflows whose type it has not registered and leaves them for a
 node that has, so nodes running different versions can share a database during
 a rolling deploy.
+
+**Upgrading to 1.13.** Migrations `000007` and `000008` run on start-up.
+`000007` makes `external_id` unique: where two live workflows already share an
+external id, every one but the oldest is renamed `<id>#dup-<workflow id>`
+(nothing is deleted). On MySQL the column becomes `VARCHAR(512)` and the
+comparison follows the table collation, so ids that differ only in case or
+accents count as duplicates; the `ALTER` copies the table, so allow time on a
+large install. Two behaviours change: a `NextExecutionOffset` the engine cannot
+read now ends the workflow in `ERROR` instead of being guessed as minutes
+(every form 1.12 scheduled correctly, such as `"5 mins"`, `"1 hour, 30
+minutes"` or `"1h30m"`, still works); and `app.Run` now returns only after the
+node has drained (see "Stopping a node").
 
 **Upgrading to 1.11.** There is no migration. Three behaviours change: a state
 that returns `(nil, err)` is now retried like any other error (it used to end the
@@ -611,6 +625,9 @@ package main
 import (
 	"context"
 	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/core"
@@ -619,7 +636,10 @@ import (
 )
 
 func main() {
-	ctx := context.Background()
+	// Cancel on Ctrl-C or SIGTERM so a deploy stops the node gracefully
+	// (see "Stopping a node").
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	// Use your own logger setup, or this default one built on slog.
 	gopherflow.SetupLogger(slog.LevelInfo)

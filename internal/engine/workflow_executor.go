@@ -85,6 +85,7 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 	//if no current state then set to the initial state
 	if currentState == "" {
 		currentState = w.InitialState()
+		w.GetWorkflowData().State = currentState
 	}
 
 	//if we are on the starting state then update the starting time
@@ -294,6 +295,12 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 			}
 		}
 
+		if len(childWorkflows) > 0 {
+			// A later state of this run (say one that calls WaitForChildren) must see the new children,
+			// not the list loaded at the start of the run.
+			loadChildren(ctx, w, r)
+		}
+
 		nextExecution := ns.NextExecution
 		// if the next execution is a valid date and time in the future then set it and break processing
 		if !nextExecution.IsZero() {
@@ -449,4 +456,18 @@ func compareAndSaveWorkflowStateVars(ctx context.Context, w core.Workflow, r Wor
 		slog.InfoContext(ctx, "Workflow variables unchanged", "worker_id", workerID)
 	}
 	return false
+}
+
+// loadChildren replaces the workflow's child list with the children now stored, when the workflow keeps one.
+func loadChildren(ctx context.Context, w core.Workflow, r WorkflowRepo) {
+	setter, ok := w.(interface{ SetChildWorkflows([]domain.Workflow) })
+	if !ok {
+		return
+	}
+	children, err := r.GetChildrenByParentID(w.GetWorkflowData().ID, false)
+	if err != nil || children == nil {
+		slog.WarnContext(ctx, "Failed to reload child workflows", "error", err, "workflow_id", w.GetWorkflowData().ID)
+		return
+	}
+	setter.SetChildWorkflows(*children)
 }

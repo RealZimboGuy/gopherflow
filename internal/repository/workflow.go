@@ -366,15 +366,21 @@ func (r *WorkflowRepository) UpdateNextActivationOffset(id int64, offset string)
 	return err
 }
 
-// intervalPart matches one number and unit, such as "2 days" or "30s".
-var intervalPart = regexp.MustCompile(`(?i)^\s*(-?\d+(?:\.\d*)?)\s*(weeks|week|w|days|day|d|hours|hour|h|minutes|minute|m|milliseconds|millisecond|ms|seconds|second|s)\b`)
+// intervalPart matches one number and unit, such as "2 days", "5 mins" or "30s". Longer unit names come
+// first in each group so "ms" is not read as "m", and there is no word boundary after the unit so Go
+// durations such as "1h30m" read part by part.
+var intervalPart = regexp.MustCompile(`(?i)^\s*(-?\d+(?:\.\d*)?)\s*(weeks|week|w|days|day|d|hours|hour|hrs|hr|h|milliseconds|millisecond|msecs|msec|ms|minutes|minute|mins|min|m|seconds|second|secs|sec|s)`)
+
+// intervalSeparator matches what may stand between two parts: a comma or "and".
+var intervalSeparator = regexp.MustCompile(`(?i)^\s*(,|and\s)\s*`)
 
 // bareMinutes matches a plain number, which has always meant minutes.
 var bareMinutes = regexp.MustCompile(`^\s*(-?\d+)\s*$`)
 
-// ParsePostgresInterval converts an interval such as "1 day 2 hours", "30 seconds" or "5" (minutes)
-// to a time.Duration. Units are weeks, days, hours, minutes, seconds and milliseconds, in long or
-// short form. Any text it does not understand is an error, so a typo never schedules the wrong time.
+// ParsePostgresInterval converts an interval such as "1 day 2 hours", "1 hour, 30 mins", "1h30m",
+// "30 seconds" or "5" (minutes) to a time.Duration. Units are weeks, days, hours (hr, hrs), minutes
+// (min, mins), seconds (sec, secs) and milliseconds (ms, msec), in long or short form; parts may be
+// separated by spaces, a comma or "and". Any text it does not understand is an error, so a typo never schedules the wrong time.
 func ParsePostgresInterval(interval string) (time.Duration, error) {
 	interval = strings.TrimSpace(interval)
 	if interval == "" {
@@ -405,17 +411,20 @@ func ParsePostgresInterval(interval string) (time.Duration, error) {
 			unit = 7 * 24 * time.Hour
 		case "day", "days", "d":
 			unit = 24 * time.Hour
-		case "hour", "hours", "h":
+		case "hour", "hours", "hr", "hrs", "h":
 			unit = time.Hour
-		case "minute", "minutes", "m":
+		case "minute", "minutes", "min", "mins", "m":
 			unit = time.Minute
-		case "second", "seconds", "s":
+		case "second", "seconds", "sec", "secs", "s":
 			unit = time.Second
-		default: // ms, millisecond, milliseconds
+		default: // ms, msec, msecs, millisecond, milliseconds
 			unit = time.Millisecond
 		}
 		total += time.Duration(value * float64(unit))
 		rest = rest[m[1]:]
+		if sep := intervalSeparator.FindStringIndex(rest); sep != nil && strings.TrimSpace(rest[sep[1]:]) != "" {
+			rest = rest[sep[1]:]
+		}
 	}
 	return total, nil
 }

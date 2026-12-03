@@ -239,3 +239,33 @@ func TestFormatDateInDatabaseNull(t *testing.T) {
 		}
 	})
 }
+
+// Offsets that 1.12.0 scheduled correctly must keep working: Postgres abbreviations, "," and "and" between
+// parts, no space before the unit, and Go durations.
+func TestParsePostgresIntervalOldForms(t *testing.T) {
+	tests := []struct {
+		in   string
+		want time.Duration
+	}{
+		{"5 min", 5 * time.Minute},
+		{"5 mins", 5 * time.Minute},
+		{"5min", 5 * time.Minute},
+		{"10 secs", 10 * time.Second},
+		{"10 sec", 10 * time.Second},
+		{"2 hrs", 2 * time.Hour},
+		{"1 hr", time.Hour},
+		{"250 msec", 250 * time.Millisecond},
+		{"1 hour, 30 minutes", 90 * time.Minute},
+		{"2 hours and 30 minutes", 150 * time.Minute},
+		{"1 hours30 minutes", 90 * time.Minute},
+		{"1h30m", 90 * time.Minute},
+		{"24h0m0s", 24 * time.Hour},
+		{"30s", 30 * time.Second},
+	}
+	for _, tt := range tests {
+		got, err := ParsePostgresInterval(tt.in)
+		if err != nil || got != tt.want {
+			t.Errorf("ParsePostgresInterval(%q) = %v, %v; want %v", tt.in, got, err, tt.want)
+		}
+	}
+}

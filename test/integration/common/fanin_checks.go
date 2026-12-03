@@ -13,8 +13,9 @@ import (
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/models"
 )
 
-// FanOutParent spawns two InstantWorkflow children, then waits for them with WaitForChildren and an hour-long
-// recheck, so it only finishes quickly if the engine wakes it when the children end.
+// FanOutParent spawns two InstantWorkflow children and moves straight on to Wait in the same run, then waits
+// for them with WaitForChildren and an hour-long recheck. It must not finish before its children, and only
+// finishes quickly if the engine wakes it when they end.
 type FanOutParent struct{ core.BaseWorkflow }
 
 func (w *FanOutParent) InitialState() string                 { return "Spawn" }
@@ -33,8 +34,7 @@ func (w *FanOutParent) GetAllStates() []models.WorkflowState {
 func (w *FanOutParent) Spawn(ctx context.Context) (*models.NextState, error) {
 	id := w.WorkflowState.ID
 	return &models.NextState{
-		Name:                "Wait",
-		NextExecutionOffset: "1 hour",
+		Name: "Wait", // no offset: Wait runs in this same run, as in the README
 		ChildWorkflows: []models.ChildWorkflowRequest{
 			gopherflow.CreateChildWorkflowRequest("InstantWorkflow", fmt.Sprintf("child-a-%d", id), nil),
 			gopherflow.CreateChildWorkflowRequest("InstantWorkflow", fmt.Sprintf("child-b-%d", id), nil),
@@ -60,4 +60,16 @@ func CheckParentWakesWhenLastChildFinishes(t *testing.T, db *sql.DB) {
 	defer func() { cancel(); <-a.Done() }()
 
 	waitCount(t, db, `SELECT COUNT(*) FROM workflow WHERE external_id = 'fan-parent' AND status = 'FINISHED'`, 1, 15*time.Second)
+
+	// The parent must not have finished before its children did.
+	var early int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM workflow c JOIN workflow p ON c.parent_workflow_id = p.id
+		WHERE p.external_id = 'fan-parent' AND (c.status <> 'FINISHED' OR c.modified > p.modified)`).Scan(&early); err != nil {
+		t.Fatal(err)
+	}
+	var children int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM workflow c JOIN workflow p ON c.parent_workflow_id = p.id WHERE p.external_id = 'fan-parent'`).Scan(&children)
+	if children != 2 || early != 0 {
+		t.Errorf("children = %d (want 2), finished after the parent = %d (want 0)", children, early)
+	}
 }
