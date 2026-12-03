@@ -33,7 +33,13 @@
 
     <header class="bg-white shadow-md py-4 px-6 flex  justify-start grid grid-cols-1">
         <div>
-            <h1 class="text-xl font-semibold text-gray-800">{{ .Title }}</h1>
+            <h1 class="text-xl font-semibold text-gray-800">
+                {{- if .WorkflowDefinition.Name -}}
+                Workflow {{ .Workflow.ID }} - <a href="/definitions?open={{ .WorkflowDefinition.Name }}" title="Open the workflow definition" class="text-cyan-700 hover:underline">{{ .WorkflowDefinition.Name }}</a>
+                {{- else -}}
+                {{ .Title }}
+                {{- end -}}
+            </h1>
         </div>
         <div>
             {{- with .WorkflowDefinition }}

@@ -245,8 +245,13 @@ func (wc *WebController) definitionsHandler(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// ?open=<name> opens that definition on arrival; an unknown name is ignored.
+	open := ""
 	models := make([]WorkflowDefinitionModel, 0, len(*defs))
 	for _, d := range *defs {
+		if d.Name == r.URL.Query().Get("open") {
+			open = d.Name
+		}
 		models = append(models, WorkflowDefinitionModel{
 			Name:      d.Name,
 			FlowChart: d.FlowChart,
@@ -261,12 +266,14 @@ func (wc *WebController) definitionsHandler(w http.ResponseWriter, r *http.Reque
 		CurrentPath string
 		IsAdmin     bool
 		RequestURI  string
+		Open        string
 		Definitions []WorkflowDefinitionModel
 	}{
 		Title:       "Workflow Definitions",
 		CurrentPath: r.URL.Path,
 		IsAdmin:     controllers.IsAdmin(r),
 		RequestURI:  r.URL.Path,
+		Open:        open,
 		Definitions: models,
 	}
 

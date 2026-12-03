@@ -32,6 +32,10 @@
         </header>
 
         <main class="p-6 flex-grow">
+            {{- if .Open }}
+            <!-- Arrived from a link to one definition: open it straight away. -->
+            <div hx-get="/definitions/{{ .Open }}" hx-target="#main-content" hx-indicator="#spinner" hx-trigger="load"></div>
+            {{- end }}
             <section class="bg-white rounded shadow-md p-6">
                 <table class="min-w-full bg-white border border-gray-200">
                     <thead class="bg-sky-50 border-b border-gray-200">

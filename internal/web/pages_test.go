@@ -107,6 +107,20 @@ func TestDefinitionsHandler(t *testing.T) {
 	tw.Ctrl.definitionsHandler(w, req)
 
 	assertRendered(t, w, "DemoWorkflow")
+	if strings.Contains(w.Body.String(), `hx-trigger="load"`) {
+		t.Error("the plain list must not open a definition by itself")
+	}
+
+	// ?open=<name> loads that definition on arrival; an unknown name does nothing.
+	w = httptest.NewRecorder()
+	tw.Ctrl.definitionsHandler(w, httptest.NewRequest(http.MethodGet, "/definitions?open=DemoWorkflow", nil))
+	assertRendered(t, w, `hx-get="/definitions/DemoWorkflow" hx-target="#main-content" hx-indicator="#spinner" hx-trigger="load"`)
+
+	w = httptest.NewRecorder()
+	tw.Ctrl.definitionsHandler(w, httptest.NewRequest(http.MethodGet, "/definitions?open=Nope", nil))
+	if strings.Contains(w.Body.String(), `hx-trigger="load"`) || strings.Contains(w.Body.String(), "Nope") {
+		t.Errorf("unknown definition name reached the page: %s", w.Body.String())
+	}
 }
 
 func TestDefinitionByNameHandler(t *testing.T) {
@@ -162,7 +176,7 @@ func TestWorkflowDetailsHandler(t *testing.T) {
 
 		tw.Ctrl.workflowDetailsHandler(w, req)
 
-		assertRendered(t, w, "ext-details")
+		assertRendered(t, w, "ext-details", `<a href="/definitions?open=DemoWorkflow"`)
 	})
 
 	t.Run("unknown workflow", func(t *testing.T) {
