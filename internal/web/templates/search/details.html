@@ -191,6 +191,7 @@
                 <section class="bg-white rounded shadow-md p-6">
                     <div class="border-b border-gray-200 mb-4 flex gap-4">
                         <button id="tab-btn-actions" class="px-3 py-2 text-sm font-medium border-b-2 border-cyan-600 text-cyan-600" onclick="wfShowTab('actions')">Actions</button>
+                        <button id="tab-btn-timeline" class="px-3 py-2 text-sm font-medium text-gray-600 hover:text-cyan-600" onclick="wfShowTab('timeline')">Timeline</button>
                         <button id="tab-btn-statevars" class="px-3 py-2 text-sm font-medium text-gray-600 hover:text-cyan-600" onclick="wfShowTab('statevars')">StateVars</button>
                         {{- if and .IsAdmin (not .Archived) }}
                         <button id="tab-btn-updatevar" class="px-3 py-2 text-sm font-medium text-gray-600 hover:text-cyan-600" onclick="wfShowTab('updatevar')">Update State Var</button>
@@ -209,6 +210,7 @@
                                 <th class="text-left px-4 py-2 text-gray-600 font-medium">Name</th>
                                 <th class="text-left px-4 py-2 text-gray-600 font-medium">Text</th>
                                 <th class="text-left px-4 py-2 text-gray-600 font-medium">Date/Time</th>
+                                <th class="text-left px-4 py-2 text-gray-600 font-medium" title="Time since the action before it">Since previous</th>
                             </tr>
                             </thead>
                             <tbody>
@@ -217,13 +219,70 @@
                                 <td class="px-4 py-2">{{ .Type }}</td>
                                 <td class="px-4 py-2">{{ .Name }}</td>
                                 <td class="px-4 py-2">{{ .Text }}</td>
-                                <td class="px-4 py-2 text-gray-500">{{ .DateTime }}</td>
+                                <td class="px-4 py-2 text-gray-500 whitespace-nowrap">{{ .DateTime }}</td>
+                                <td class="px-4 py-2">
+                                    {{- if .Since }}
+                                    <div class="flex items-center gap-2">
+                                        <span class="w-16 shrink-0 text-right text-sm text-gray-600 whitespace-nowrap">{{ .Since }}</span>
+                                        <span class="w-16 h-2 bg-slate-100 rounded"><span class="block h-2 rounded {{ if .SinceLong }}bg-amber-400{{ else }}bg-cyan-500{{ end }}" style="{{ .SinceBar }}"></span></span>
+                                    </div>
+                                    {{- end }}
+                                </td>
                             </tr>
                             {{- end }}
                             </tbody>
                         </table>
                         {{- else }}
                         <div class="text-gray-500">No actions recorded for this workflow.</div>
+                        {{- end }}
+                    </div>
+
+                    <!-- One row per stay in a state: hatched while it waited, solid while its method ran. -->
+                    <div id="tab-timeline" class="hidden">
+                        {{- with .Timeline }}
+                        {{- if .Rows }}
+                        <style>
+                            .tl-wait { background-image: repeating-linear-gradient(135deg, #cbd5e1 0 4px, #f1f5f9 4px 8px); }
+                            .tl-brk { background-image: repeating-linear-gradient(100deg, #fff 0 5px, #cbd5e1 5px 7px); width: 14px; margin-left: -7px; }
+                            .tl-bar { min-width: 3px; }
+                            .tl-row:hover { background: #f0f9ff; }
+                        </style>
+                        <div class="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+                            <div class="text-sm text-gray-600">{{ .Start }} → {{ .End }} · <b>{{ .Total }}</b> in total · <b>{{ .Executing }}</b> executing · <b>{{ .Waiting }}</b> waiting</div>
+                            <div class="text-xs text-gray-500 flex gap-3">
+                                <span><span class="inline-block w-3 h-3 rounded-sm bg-cyan-500 align-middle"></span> executing</span>
+                                <span><span class="inline-block w-3 h-3 rounded-sm tl-wait align-middle border border-slate-300"></span> waiting</span>
+                                <span><span class="inline-block w-3 h-3 rounded-sm bg-red-400 align-middle"></span> error</span>
+                                <span><span class="inline-block w-3 h-3 rotate-45 bg-slate-500 align-middle" style="width:8px;height:8px"></span> reached, not run</span>
+                            </div>
+                        </div>
+                        {{- if .Hidden }}
+                        <div class="text-sm text-gray-500 mb-2">Showing the last {{ len .Rows }} state visits; {{ .Hidden }} earlier ones are left out.</div>
+                        {{- end }}
+                        <div class="flex text-xs text-gray-400">
+                            <div class="w-52 shrink-0"></div>
+                            <div class="relative flex-1 h-5">
+                                {{- range .Breaks }}
+                                <span class="absolute -translate-x-1/2 text-gray-500 whitespace-nowrap bg-white px-1" style="{{ .Style }}" title="A long wait, drawn shorter than it was">⋯ {{ .Label }} ⋯</span>
+                                {{- end }}
+                            </div>
+                            <div class="w-20 shrink-0"></div>
+                        </div>
+                        {{- range .Rows }}
+                        <div class="tl-row flex items-center text-sm border-b border-gray-100" data-tip="{{ .Tip }}">
+                            <div class="w-52 shrink-0 px-2 py-1 truncate">{{ .State }}{{ if .Attempt }} <span class="text-xs text-gray-400">attempt {{ .Attempt }}</span>{{ end }}</div>
+                            <div class="relative flex-1 h-6">
+                                {{- if .HasWait }}<div class="tl-bar tl-wait absolute top-1 h-4 rounded-sm" style="{{ .Wait }}"></div>{{ end }}
+                                {{- range .Breaks }}<div class="tl-brk absolute top-0 h-6" style="{{ . }}"></div>{{ end }}
+                                {{- if .HasExec }}<div class="tl-bar absolute top-1 h-4 rounded-sm {{ if .IsErr }}bg-red-400{{ else }}bg-cyan-500{{ end }}{{ if .Open }} animate-pulse{{ end }}" style="{{ .Exec }}"></div>{{ end }}
+                                {{- if .Marker }}<div class="absolute rotate-45 bg-slate-500" style="{{ .Exec }};top:8px;width:8px;height:8px;margin-left:-4px"></div>{{ end }}
+                            </div>
+                            <div class="w-20 shrink-0 text-right px-2 text-gray-500 text-xs whitespace-nowrap">{{ .Duration }}</div>
+                        </div>
+                        {{- end }}
+                        {{- else }}
+                        <div class="text-gray-500">No actions recorded for this workflow.</div>
+                        {{- end }}
                         {{- end }}
                     </div>
 
@@ -283,30 +342,15 @@
                     {{- end }}
                     <script>
                         function wfShowTab(tab) {
-                            var actions = document.getElementById('tab-actions');
-                            var statevars = document.getElementById('tab-statevars');
-                            var updvar = document.getElementById('tab-updatevar');
-                            var btnA = document.getElementById('tab-btn-actions');
-                            var btnS = document.getElementById('tab-btn-statevars');
-                            var btnU = document.getElementById('tab-btn-updatevar');
-                            if (!actions || !statevars) return;
-                            actions.classList.add('hidden');
-                            statevars.classList.add('hidden');
-                            if (updvar) updvar.classList.add('hidden');
-                            btnA.classList.remove('border-b-2','border-cyan-600','text-cyan-600');
-                            btnS.classList.remove('border-b-2','border-cyan-600','text-cyan-600');
-                            if (btnU) btnU.classList.remove('border-b-2','border-cyan-600','text-cyan-600');
-                            if (tab === 'actions') {
-                                actions.classList.remove('hidden');
-                                btnA.classList.add('border-b-2','border-cyan-600','text-cyan-600');
-                            } else if (tab === 'statevars') {
-                                statevars.classList.remove('hidden');
-                                btnS.classList.add('border-b-2','border-cyan-600','text-cyan-600');
-                            } else {
-                                if (!updvar || !btnU) return;
-                                updvar.classList.remove('hidden');
-                                btnU.classList.add('border-b-2','border-cyan-600','text-cyan-600');
-                            }
+                            ['actions', 'timeline', 'statevars', 'updatevar'].forEach(function (name) {
+                                var pane = document.getElementById('tab-' + name);
+                                var btn = document.getElementById('tab-btn-' + name);
+                                if (!pane || !btn) return;
+                                pane.classList.toggle('hidden', name !== tab);
+                                ['border-b-2', 'border-cyan-600', 'text-cyan-600'].forEach(function (c) {
+                                    btn.classList.toggle(c, name === tab);
+                                });
+                            });
                         }
                     </script>
                     {{- if and .IsAdmin (not .Archived) }}

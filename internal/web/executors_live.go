@@ -31,6 +31,7 @@ func (wc *WebController) executorsHandler(w http.ResponseWriter, r *http.Request
 		templatesFS,
 		"templates/fragments/header.html",
 		"templates/fragments/nav.html",
+		"templates/fragments/chart_tip.html",
 		"templates/executors/executors.html",
 	)
 	if err != nil {

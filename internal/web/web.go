@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/RealZimboGuy/gopherflow/internal/config"
 	"github.com/RealZimboGuy/gopherflow/internal/controllers"
@@ -454,18 +455,47 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		Name     string
 		Text     string
 		DateTime string
+		// Time since the action before this one (the next row down: the list
+		// is newest first), with a bar on a log scale so 2ms and 3m both show.
+		Since     string
+		SinceBar  template.CSS
+		SinceLong bool
 	}
 
 	actionRows := make([]actionVM, 0)
+	var timeline timelineVM
 	if actions != nil {
-		for _, a := range *actions {
-			actionRows = append(actionRows, actionVM{
+		gaps := make([]time.Duration, len(*actions))
+		var maxGap time.Duration
+		for i, a := range *actions {
+			if i+1 < len(*actions) {
+				gaps[i] = max(0, a.DateTime.Sub((*actions)[i+1].DateTime))
+				maxGap = max(maxGap, gaps[i])
+			}
+		}
+		for i, a := range *actions {
+			row := actionVM{
 				Type:     a.Type,
 				Name:     a.Name,
 				Text:     a.Text,
 				DateTime: a.DateTime.Local().Format("2006-01-02 15:04:05"),
-			})
+			}
+			if i+1 < len(*actions) {
+				row.Since = "+" + formatSpan(gaps[i])
+				if gaps[i] < time.Millisecond {
+					row.Since = "<1ms"
+				}
+				row.SinceLong = gaps[i] > timelineLongWait
+				pct := 0.0
+				if gaps[i] > 0 && maxGap > 0 {
+					pct = max(3, math.Log1p(float64(gaps[i].Milliseconds()))/math.Log1p(float64(maxGap.Milliseconds()))*100)
+				}
+				row.SinceBar = template.CSS(fmt.Sprintf("width:%.0f%%", min(100, pct)))
+			}
+			actionRows = append(actionRows, row)
 		}
+		atRest := wf.Status == "FINISHED" || wf.Status == "FAILED" || wf.Status == "ERROR"
+		timeline = buildTimeline(buildTimelineVisits(*actions, time.Now(), atRest || archived))
 	}
 
 	// Parse state variables JSON (map[string]string)
@@ -485,6 +515,7 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		Workflow           workflowVM
 		WorkflowDefinition defVM
 		Actions            []actionVM
+		Timeline           timelineVM
 		StateVars          map[string]string
 		States             []stateOption
 		ChildWorkflows     []workflowVM
@@ -568,6 +599,7 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		Workflow:           wvm,
 		WorkflowDefinition: dvm,
 		Actions:            actionRows,
+		Timeline:           timeline,
 		StateVars:          stateVars,
 		States:             stateOptions,
 		ChildWorkflows:     childWorkflowsVM,
@@ -585,6 +617,7 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		"templates/fragments/header.html",
 		"templates/fragments/nav.html",
 		"templates/fragments/search_select.html",
+		"templates/fragments/chart_tip.html",
 		"templates/search/details.html",
 		"templates/search/details_page.html",
 	)

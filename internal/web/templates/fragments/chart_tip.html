@@ -1,0 +1,28 @@
+{{ define "chart_tip_script" }}
+<!-- Floating box for anything carrying a data-tip attribute (chart columns, timeline rows). It is added to the
+     body once, outside any htmx-swapped section, so it survives refreshes. Line breaks in data-tip are kept. -->
+<style>.chart-hit:hover { fill-opacity: .12; }</style>
+<script>
+(function () {
+    if (window.gflowChartTip) { return; }
+    window.gflowChartTip = true;
+    var tip = document.createElement('div');
+    tip.id = 'chart-tip';
+    tip.className = 'hidden fixed z-50 pointer-events-none bg-slate-800 text-white text-sm px-2 py-1 rounded shadow whitespace-pre-line break-words max-w-md';
+    document.body.appendChild(tip);
+    function hide() { tip.classList.add('hidden'); }
+    document.addEventListener('mousemove', function (e) {
+        var el = e.target.closest ? e.target.closest('[data-tip]') : null;
+        if (!el) { hide(); return; }
+        tip.textContent = el.getAttribute('data-tip');
+        tip.classList.remove('hidden');
+        var x = e.clientX + 12, y = e.clientY - tip.offsetHeight - 10;
+        if (x + tip.offsetWidth > window.innerWidth - 8) { x = e.clientX - tip.offsetWidth - 12; }
+        if (y < 8) { y = e.clientY + 16; }
+        tip.style.left = Math.max(8, x) + 'px';
+        tip.style.top = y + 'px';
+    });
+    document.addEventListener('htmx:afterSwap', hide);
+})();
+</script>
+{{ end }}
