@@ -83,6 +83,15 @@ Access the web console at http://localhost:8080/
     Username : admin
     Password : admin
 
+Change the password from **Change password** in the sidebar. Every user can
+change their own password there (it asks for the current one); an admin can
+also set any user's password on the Edit User page.
+
+The session cookie is marked `Secure` when the console is served over HTTPS or
+behind a proxy that sends `X-Forwarded-Proto: https`, and left off for plain
+HTTP such as localhost. Set `GFLOW_WEB_COOKIE_SECURE` to `true` or `false` to
+force it either way (default `auto`).
+
 The database lives in the named volume `gflow-data`, which survives `docker rm`
 and can be removed with `docker volume rm gflow-data`.
 

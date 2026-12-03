@@ -964,6 +964,7 @@ func (wc *WebController) settingsHandler(w http.ResponseWriter, r *http.Request)
 		{Key: "GFLOW_ENGINE_STATS_RETENTION_DAYS", Value: config.GetSystemSettingString(config.ENGINE_STATS_RETENTION_DAYS)},
 		{Key: "GFLOW_ENGINE_STATS_FLUSH_INTERVAL", Value: config.GetSystemSettingString(config.ENGINE_STATS_FLUSH_INTERVAL)},
 		{Key: "GFLOW_WEB_SESSION_EXPIRY_HOURS", Value: config.GetSystemSettingString(config.WEB_SESSION_EXPIRY_HOURS)},
+		{Key: "GFLOW_WEB_COOKIE_SECURE", Value: config.GetSystemSettingString(config.WEB_COOKIE_SECURE)},
 	}
 	data := struct {
 		Title       string
@@ -1120,7 +1121,7 @@ func (wc *WebController) loginSubmitHandler(w http.ResponseWriter, r *http.Reque
 		Value:    sessionID,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   false,
+		Secure:   cookieSecure(r),
 		SameSite: http.SameSiteLaxMode,
 		Expires:  expires,
 	})
@@ -1178,7 +1179,7 @@ func (wc *WebController) logoutHandler(w http.ResponseWriter, r *http.Request) {
 			Value:    "",
 			Path:     "/",
 			HttpOnly: true,
-			Secure:   false,
+			Secure:   cookieSecure(r),
 			SameSite: http.SameSiteLaxMode,
 			Expires:  time.Unix(0, 0),
 			MaxAge:   -1,

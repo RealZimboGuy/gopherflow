@@ -18,6 +18,7 @@ const ENGINE_BATCH_SIZE = "GFLOW_ENGINE_BATCH_SIZE"                             
 const ENGINE_EXECUTOR_GROUP = "GFLOW_ENGINE_EXECUTOR_GROUP"                                 //the group id of the exexutor that it will process jobs from
 const ENGINE_EXECUTOR_SIZE = "GFLOW_ENGINE_EXECUTOR_SIZE"                                   //number of workers to run ie the parallel nature of the jobs
 const WEB_SESSION_EXPIRY_HOURS = "GFLOW_WEB_SESSION_EXPIRY_HOURS"
+const WEB_COOKIE_SECURE = "GFLOW_WEB_COOKIE_SECURE"                     //auto (default): Secure over HTTPS or behind an HTTPS proxy; true or false forces it
 const ENGINE_STATS_RETENTION_DAYS = "GFLOW_ENGINE_STATS_RETENTION_DAYS" //days of executor_stats rows to keep
 const ENGINE_STATS_FLUSH_INTERVAL = "GFLOW_ENGINE_STATS_FLUSH_INTERVAL" //how often each executor writes an executor_stats row
 const MAINTENANCE_ENABLED = "GFLOW_MAINTENANCE_ENABLED"                 //run the built-in maintenance (archive) workflow, default true
@@ -74,6 +75,9 @@ func GetSystemSettingString(settingKey string) string {
 	}
 	if settingKey == WEB_SESSION_EXPIRY_HOURS {
 		return "1"
+	}
+	if settingKey == WEB_COOKIE_SECURE {
+		return "auto"
 	}
 	if settingKey == ENGINE_STATS_RETENTION_DAYS {
 		return "7"
