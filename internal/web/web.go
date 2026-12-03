@@ -1537,6 +1537,11 @@ func (wc *WebController) editUserSubmitHandler(w http.ResponseWriter, r *http.Re
 	apiKey := r.FormValue("apiKey")
 	enabledStr := r.FormValue("enabled")
 	role := r.FormValue("role")
+	newPassword := r.FormValue("password")
+	if newPassword != "" && len(newPassword) < MinPasswordLength {
+		wc.renderEditUser(w, r, existingUser, errPasswordTooShort, http.StatusBadRequest)
+		return
+	}
 
 	if username == "" {
 		http.Error(w, "Username is required", http.StatusBadRequest)
@@ -1589,6 +1594,13 @@ func (wc *WebController) editUserSubmitHandler(w http.ResponseWriter, r *http.Re
 		slog.Error("Failed to update user", "id", id, "error", err)
 		http.Error(w, "Failed to update user", http.StatusInternalServerError)
 		return
+	}
+	if newPassword != "" {
+		if err := wc.setPassword(id, newPassword); err != nil {
+			slog.Error("Failed to set user password", "id", id, "error", err)
+			http.Error(w, "Failed to update password", http.StatusInternalServerError)
+			return
+		}
 	}
 
 	// Redirect to users list

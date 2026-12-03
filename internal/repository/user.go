@@ -310,6 +310,13 @@ func (r *UserRepository) UpdateUser(id int64, username string, apiKey sql.NullSt
 	return err
 }
 
+// UpdatePassword stores a new bcrypt password hash for the user and changes nothing else.
+func (r *UserRepository) UpdatePassword(id int64, passwordHash string) error {
+	query := `UPDATE users SET password = ` + placeholder(1) + ` WHERE id = ` + placeholder(2)
+	_, err := r.db.Exec(query, passwordHash, id)
+	return err
+}
+
 // CountEnabledAdmins returns how many enabled users have the ADMIN role (a NULL or empty role counts as ADMIN).
 func (r *UserRepository) CountEnabledAdmins() (int, error) {
 	query := `

@@ -23,6 +23,9 @@
     Settings
     </a>
     {{ end }}
+    <a href="/account/password" class="block px-6 py-3 text-slate-100 hover:bg-cyan-500/50 hover:text-white transition-colors {{if eq $active "/account/password"}} bg-cyan-600 text-white font-semibold {{end}}">
+    Change password
+    </a>
     <form method="POST" action="/logout">
         <button type="submit" class="w-full text-left block px-6 py-3 text-slate-100 hover:bg-red-500/60 hover:text-white transition-colors">Logout</button>
     </form>

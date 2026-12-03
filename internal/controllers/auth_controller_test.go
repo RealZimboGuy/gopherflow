@@ -86,6 +86,7 @@ func (m *MockUserRepo) UpdateUser(id int64, username string, apiKey sql.NullStri
 	}
 	return nil
 }
+func (m *MockUserRepo) UpdatePassword(id int64, passwordHash string) error { return nil }
 func (m *MockUserRepo) CountEnabledAdmins() (int, error) {
 	if m.CountEnabledAdminsFunc != nil {
 		return m.CountEnabledAdminsFunc()

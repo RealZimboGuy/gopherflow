@@ -68,6 +68,7 @@ func webRoutes(live, archived int64) []webRoute {
 		{"GET", "/search/states?workflowType=DemoWorkflow", false}, {"GET", "/details/" + l, false},
 		{"GET", "/details/" + a, false}, {"GET", "/executors", false}, {"GET", "/executors/live", false},
 		{"GET", "/definitions", false}, {"GET", "/definitions/DemoWorkflow", false},
+		{"GET", "/account/password", false}, {"POST", "/account/password", false},
 		// admin only
 		{"GET", "/settings", true}, {"GET", "/definitions/DemoWorkflow/create", true},
 		{"POST", "/details/" + a + "/restore", true}, {"POST", "/details/" + l + "/restore", true},

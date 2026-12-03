@@ -50,6 +50,9 @@ func (c *WebController) Routes(mux *http.ServeMux) {
 	// Create workflow page for a given definition
 	mux.HandleFunc("GET /definitions/{name}/create", c.RequireAdmin(c.createWorkflowPageHandler))
 	// User management pages
+	mux.HandleFunc("GET /account/password", c.RequireAuth(c.passwordPageHandler))
+	mux.HandleFunc("POST /account/password", c.RequireAuth(c.passwordSubmitHandler))
+
 	mux.HandleFunc("GET /users", c.RequireAdmin(c.usersHandler))
 	mux.HandleFunc("GET /users/create", c.RequireAdmin(c.createUserHandler))
 	mux.HandleFunc("POST /users/create", c.RequireAdmin(c.createUserSubmitHandler))

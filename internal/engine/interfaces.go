@@ -93,5 +93,6 @@ type UserRepo interface {
 	UpdateSession(userID int64, sessionID string, expiry time.Time) error
 	ClearSessionBySessionID(sessionID string) error
 	UpdateUser(id int64, username string, apiKey sql.NullString, enabled sql.NullBool, role string) error
+	UpdatePassword(id int64, passwordHash string) error
 	CountEnabledAdmins() (int, error)
 }

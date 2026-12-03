@@ -432,3 +432,24 @@ func TestUserCountEnabledAdmins(t *testing.T) {
 		t.Errorf("count = %d, want 2", n)
 	}
 }
+
+func TestUserUpdatePassword(t *testing.T) {
+	repo, _ := newUserRepo(t)
+	id, err := repo.Save(newUser("hopper"))
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	before, _ := repo.FindById(id)
+
+	if err := repo.UpdatePassword(id, "new-hash"); err != nil {
+		t.Fatalf("UpdatePassword: %v", err)
+	}
+
+	got, _ := repo.FindById(id)
+	if got.Password != "new-hash" {
+		t.Errorf("password = %q, want new-hash", got.Password)
+	}
+	if got.Username != before.Username || got.ApiKey != before.ApiKey || got.EffectiveRole() != before.EffectiveRole() || got.Enabled != before.Enabled {
+		t.Errorf("other columns changed: before %+v after %+v", before, got)
+	}
+}
