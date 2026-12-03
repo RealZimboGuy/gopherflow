@@ -28,6 +28,7 @@ type MockWorkflowRepo struct {
 	ClearExecutorIdFunc                           func(id int64) error
 	IncrementRetryCounterAndSetNextActivationFunc func(id int64, activation time.Time) error
 	FindPendingWorkflowsFunc                      func(size int, executorGroup string) (*[]domain.Workflow, error)
+	ClaimPendingWorkflowsFunc                     func(executorID int64, executorGroup string, types []string, limit int, beforeClaim func([]int64)) (*[]domain.Workflow, error)
 	MarkWorkflowAsScheduledForExecutionFunc       func(id int64, executorId int64, modified time.Time) bool
 	FindStuckWorkflowsFunc                        func(minutesRepair string, executorGroup string, limit int) (*[]domain.Workflow, error)
 	LockWorkflowByModifiedFunc                    func(id int64, modified time.Time) bool
@@ -124,6 +125,34 @@ func (m *MockWorkflowRepo) FindPendingWorkflows(size int, executorGroup string) 
 		return m.FindPendingWorkflowsFunc(size, executorGroup)
 	}
 	return nil, nil
+}
+// ClaimPendingWorkflows uses ClaimPendingWorkflowsFunc when set; otherwise it claims the way SQLite does,
+// from FindPendingWorkflowsFunc filtered to types, one MarkWorkflowAsScheduledForExecution per row.
+func (m *MockWorkflowRepo) ClaimPendingWorkflows(executorID int64, executorGroup string, types []string, limit int, beforeClaim func([]int64)) (*[]domain.Workflow, error) {
+	if m.ClaimPendingWorkflowsFunc != nil {
+		return m.ClaimPendingWorkflowsFunc(executorID, executorGroup, types, limit, beforeClaim)
+	}
+	claimed := []domain.Workflow{}
+	pending, err := m.FindPendingWorkflows(limit, executorGroup)
+	if err != nil || pending == nil {
+		return &claimed, err
+	}
+	known := map[string]bool{}
+	for _, t := range types {
+		known[t] = true
+	}
+	for _, wf := range *pending {
+		if !known[wf.WorkflowType] {
+			continue
+		}
+		if beforeClaim != nil {
+			beforeClaim([]int64{wf.ID})
+		}
+		if m.MarkWorkflowAsScheduledForExecution(wf.ID, executorID, wf.Modified) {
+			claimed = append(claimed, wf)
+		}
+	}
+	return &claimed, nil
 }
 func (m *MockWorkflowRepo) MarkWorkflowAsScheduledForExecution(id int64, executorId int64, modified time.Time) bool {
 	if m.MarkWorkflowAsScheduledForExecutionFunc != nil {

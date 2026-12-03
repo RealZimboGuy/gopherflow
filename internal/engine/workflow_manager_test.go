@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -218,5 +219,35 @@ func TestPollSkipsWorkflowTypesThisNodeDoesNotHave(t *testing.T) {
 		}
 	default:
 		t.Error("the workflow this node does know was not queued")
+	}
+}
+
+// The poll asks for no more workflows than the queue has room for, and only for the types this node runs.
+func TestPollClaimsOnlyFreeSlotsOfRegisteredTypes(t *testing.T) {
+	t.Setenv("GFLOW_ENGINE_BATCH_SIZE", "10")
+	var gotLimit int
+	var gotTypes []string
+	repo := &MockWorkflowRepo{
+		ClaimPendingWorkflowsFunc: func(executorID int64, group string, types []string, limit int, beforeClaim func([]int64)) (*[]domain.Workflow, error) {
+			gotLimit, gotTypes = limit, types
+			return &[]domain.Workflow{}, nil
+		},
+	}
+	registry := map[string]func() core.Workflow{
+		"B": func() core.Workflow { return &MockWorkflow{} },
+		"A": func() core.Workflow { return &MockWorkflow{} },
+	}
+	wm := NewWorkflowManager(repo, &MockWorkflowActionRepo{}, nil, nil, nil, &registry, nil)
+	wm.queue = make(chan core.Workflow, 3)
+	wm.queue <- &MockWorkflow{}
+	wm.queue <- &MockWorkflow{}
+
+	wm.pollAndRunWorkflows(context.Background())
+
+	if gotLimit != 1 {
+		t.Errorf("limit = %d, want 1 (one free slot)", gotLimit)
+	}
+	if strings.Join(gotTypes, ",") != "A,B" {
+		t.Errorf("types = %v, want [A B]", gotTypes)
 	}
 }

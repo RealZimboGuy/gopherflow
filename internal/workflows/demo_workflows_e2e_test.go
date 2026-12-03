@@ -56,6 +56,9 @@ func (r *stubRepo) GetChildrenByParentID(_ int64, _ bool) (*[]domain.Workflow, e
 func (r *stubRepo) FindPendingWorkflows(_ int, _ string) (*[]domain.Workflow, error) {
 	return nil, nil
 }
+func (r *stubRepo) ClaimPendingWorkflows(int64, string, []string, int, func([]int64)) (*[]domain.Workflow, error) {
+	return &[]domain.Workflow{}, nil
+}
 func (r *stubRepo) MarkWorkflowAsScheduledForExecution(_ int64, _ int64, _ time.Time) bool {
 	return true
 }

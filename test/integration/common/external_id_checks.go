@@ -38,6 +38,27 @@ func MigrateTo(t *testing.T, folder, dbURL string, version uint) {
 	}
 }
 
+// MigrateUp applies every embedded migration in folder to the database at dbURL.
+func MigrateUp(t *testing.T, folder, dbURL string) {
+	t.Helper()
+	sub, err := fs.Sub(migrations.FS, folder)
+	if err != nil {
+		t.Fatalf("migrations sub fs: %v", err)
+	}
+	source, err := iofs.New(sub, ".")
+	if err != nil {
+		t.Fatalf("iofs source: %v", err)
+	}
+	m, err := migrate.NewWithSourceInstance("iofs", source, dbURL)
+	if err != nil {
+		t.Fatalf("migrate init: %v", err)
+	}
+	defer func() { _, _ = m.Close() }()
+	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+		t.Fatalf("migrate up: %v", err)
+	}
+}
+
 // CheckDuplicateExternalIDMigration puts the schema at 000006, inserts three live workflows sharing an external
 // id, then runs 000007. The migration must succeed, keep every row, leave the lowest id with the original
 // external id and rename the others to <external id>#dup-<id>.

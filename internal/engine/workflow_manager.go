@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -32,7 +33,6 @@ type WorkflowManager struct {
 	wakeup             chan struct{}
 	clock              core.Clock
 	builtIn            map[string]bool
-	unknownTypes       map[string]bool // type names already warned about; used by the poll loop only
 
 	inFlightMu sync.Mutex
 	inFlight   map[int64]struct{} // workflows this node has claimed and not yet finished running
@@ -403,67 +403,65 @@ func (wm *WorkflowManager) pollAndRunWorkflows(ctx context.Context) {
 
 	slog.Debug("Polling for new workflows")
 
-	if len(wm.queue) >= config.GetSystemSettingInteger(config.ENGINE_BATCH_SIZE) {
+	limit := config.GetSystemSettingInteger(config.ENGINE_BATCH_SIZE)
+	if free := cap(wm.queue) - len(wm.queue); free < limit {
+		limit = free
+	}
+	if limit <= 0 {
 		slog.Warn("workflow queue full, skipping pollAndRunWorkflows, possibly stuck workflows or long running workflows")
 		return
 	}
 
-	workflows, err := wm.WorkflowRepo.FindPendingWorkflows(
-		config.GetSystemSettingInteger(config.ENGINE_BATCH_SIZE),
-		config.GetSystemSettingString(config.ENGINE_EXECUTOR_GROUP),
-	)
+	// Only types this node has code for are claimed, so a node never takes (or is blocked by) work another
+	// node must run. Each id is held before its claim is written, so the orphan check never sees a claimed
+	// row it does not know about.
+	var offered []int64
+	workflows, err := wm.WorkflowRepo.ClaimPendingWorkflows(wm.executorID, config.GetSystemSettingString(config.ENGINE_EXECUTOR_GROUP),
+		wm.registeredTypes(), limit, func(ids []int64) {
+			for _, id := range ids {
+				wm.hold(id)
+			}
+			offered = append(offered, ids...)
+		})
+	claimed := map[int64]bool{}
+	if err == nil {
+		for _, wf := range *workflows {
+			claimed[wf.ID] = true
+		}
+	}
+	for _, id := range offered {
+		if !claimed[id] {
+			// Normal with several nodes: another one claimed it first. Nothing is written to the
+			// workflow's history, which would cost an insert per lost claim.
+			wm.unhold(id)
+		}
+	}
 	if err != nil {
-		slog.Error("Error fetching workflows", "error", err)
+		slog.Error("Error claiming workflows", "error", err)
 		return
 	}
 
 	for _, wf := range *workflows {
-
-		// A type this node has no code for is left unclaimed, so a node that does have it can run it.
-		if _, known := (*wm.WorkflowRegistry)[wf.WorkflowType]; !known {
-			wm.warnUnknownType(ctx, wf.WorkflowType)
-			continue
-		}
-
-		// first we mark the workflow as running
-		slog.InfoContext(ctx, "Marking workflow as scheduled for execution", "business_key", wf.BusinessKey, "externalId", wf.ExternalID)
-		// Recorded before the claim, so the orphan check never sees a claimed row it does not know about.
-		wm.hold(wf.ID)
-		exclusiveLock := wm.WorkflowRepo.MarkWorkflowAsScheduledForExecution(wf.ID, wm.executorID, wf.Modified)
-
-		if !exclusiveLock {
-			wm.unhold(wf.ID)
-			// Normal with several nodes: another one claimed it first. Nothing is written to the
-			// workflow's history, which would cost an insert per lost claim.
-			slog.DebugContext(ctx, "Did not get the claim on workflow, another executor has it", "workflow_id", wf.ID, "business_key", wf.BusinessKey, "externalId", wf.ExternalID)
-			continue
-		}
+		slog.InfoContext(ctx, "Claimed workflow for execution", "business_key", wf.BusinessKey, "externalId", wf.ExternalID)
 		_, _ = wm.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: wm.executorID, ExecutionCount: 1, Type: "SCHEDULED", Name: "SCHEDULED", Text: "Scheduled for Execution", DateTime: time.Now()})
 
-		// create an instance of the workflow based on the type
 		instance, _ := createWorkflow(wm, wf.WorkflowType)
-
-		slog.InfoContext(ctx, "Add workflow to execution channel", "business_key", wf.BusinessKey, "externalId", wf.ExternalID)
-		ptr := instance
-		ptr.Setup(&wf)
-		wm.queue <- ptr
-
-		slog.InfoContext(ctx, "Running workflow", "business_key", wf.BusinessKey, "externalId", wf.ExternalID)
-		// RunWorkflow(wf) // call your workflow runner here
+		instance.Setup(&wf)
+		wm.queue <- instance
 	}
-
 }
 
-// warnUnknownType logs once per type name: the same rows come back on every poll until another node takes them.
-func (wm *WorkflowManager) warnUnknownType(ctx context.Context, name string) {
-	if wm.unknownTypes == nil {
-		wm.unknownTypes = map[string]bool{}
+// registeredTypes returns the workflow type names this node can run, sorted.
+func (wm *WorkflowManager) registeredTypes() []string {
+	if wm.WorkflowRegistry == nil {
+		return nil
 	}
-	if wm.unknownTypes[name] {
-		return
+	types := make([]string, 0, len(*wm.WorkflowRegistry))
+	for name := range *wm.WorkflowRegistry {
+		types = append(types, name)
 	}
-	wm.unknownTypes[name] = true
-	slog.WarnContext(ctx, "Skipping workflows of a type this node has not registered; another node must run them", "workflow_type", name)
+	sort.Strings(types)
+	return types
 }
 
 func createWorkflow(wm *WorkflowManager, name string) (core.Workflow, error) {

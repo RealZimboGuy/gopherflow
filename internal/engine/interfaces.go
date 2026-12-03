@@ -24,6 +24,7 @@ type WorkflowRepo interface {
 	ClearExecutorId(id int64) error
 	IncrementRetryCounterAndSetNextActivation(id int64, activation time.Time) error
 	FindPendingWorkflows(size int, executorGroup string) (*[]domain.Workflow, error)
+	ClaimPendingWorkflows(executorID int64, executorGroup string, types []string, limit int, beforeClaim func(ids []int64)) (*[]domain.Workflow, error)
 	MarkWorkflowAsScheduledForExecution(id int64, executorId int64, modified time.Time) bool
 	FindStuckWorkflows(minutesRepair string, executorGroup string, limit int) (*[]domain.Workflow, error)
 	LockWorkflowByModified(id int64, modified time.Time) bool

@@ -1,0 +1,28 @@
+package mysql
+
+import (
+	"database/sql"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/RealZimboGuy/gopherflow/test/integration/common"
+)
+
+func openClaimDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("mysql", strings.TrimPrefix(os.Getenv("GFLOW_DATABASE_URL"), "mysql://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func TestTwoNodesNeverDoubleRun(t *testing.T) {
+	RunTestWithSetup(t, func(t *testing.T, port int) { common.CheckTwoNodesNeverDoubleRun(t, openClaimDB(t)) })
+}
+
+func TestNodeSkipsUnknownTypes(t *testing.T) {
+	RunTestWithSetup(t, func(t *testing.T, port int) { common.CheckNodeSkipsUnknownTypes(t, openClaimDB(t)) })
+}

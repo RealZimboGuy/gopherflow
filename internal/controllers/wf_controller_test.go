@@ -76,6 +76,9 @@ func (m *MockWorkflowRepo) IncrementRetryCounterAndSetNextActivation(id int64, a
 func (m *MockWorkflowRepo) FindPendingWorkflows(size int, executorGroup string) (*[]domain.Workflow, error) {
 	return nil, nil
 }
+func (m *MockWorkflowRepo) ClaimPendingWorkflows(int64, string, []string, int, func([]int64)) (*[]domain.Workflow, error) {
+	return &[]domain.Workflow{}, nil
+}
 func (m *MockWorkflowRepo) MarkWorkflowAsScheduledForExecution(id int64, executorId int64, modified time.Time) bool {
 	return true
 }
