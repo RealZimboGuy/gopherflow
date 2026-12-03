@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/RealZimboGuy/gopherflow/internal/repository"
 
 	"github.com/RealZimboGuy/gopherflow/internal/config"
 	"github.com/RealZimboGuy/gopherflow/internal/engine"
@@ -41,6 +42,9 @@ func EnsureInstance(workflows engine.WorkflowRepo, archive engine.ArchiveRepo, c
 		State:          StateInit,
 		StateVars:      sql.NullString{String: string(vars), Valid: true},
 	})
+	if repository.IsDuplicateKey(err) {
+		return nil // another node created it first
+	}
 	if err != nil {
 		return fmt.Errorf("create maintenance workflow: %w", err)
 	}

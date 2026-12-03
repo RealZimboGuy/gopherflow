@@ -234,6 +234,13 @@ func createWorkflow(ctx context.Context, c *WorkflowsController, req models.Crea
 	}
 
 	id, err := c.WorkflowRepo.Save(wf)
+	if repository.IsDuplicateKey(err) {
+		// Another create with the same external id got in first: return that workflow, as above.
+		if existing, findErr := c.WorkflowRepo.FindByExternalId(req.ExternalID); findErr == nil && existing != nil {
+			slog.WarnContext(ctx, "Workflow already exists", "externalId", req.ExternalID)
+			return existing.ID, nil
+		}
+	}
 	return id, err
 }
 

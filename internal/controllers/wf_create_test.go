@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/RealZimboGuy/gopherflow/internal/engine"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/models"
 )
@@ -354,5 +355,40 @@ func TestCreateWorkflowNextActivationWinsOverOffset(t *testing.T) {
 	}
 	if d := stored.NextActivation.Time.Sub(at); d < -time.Second || d > time.Second {
 		t.Errorf("next activation = %v, want %v", stored.NextActivation.Time, at)
+	}
+}
+
+// raceRepo hides an existing workflow from the first FindByExternalId, as if another create inserted it in between.
+type raceRepo struct {
+	engine.WorkflowRepo
+	misses int
+}
+
+func (r *raceRepo) FindByExternalId(id string) (*domain.Workflow, error) {
+	if r.misses > 0 {
+		r.misses--
+		return nil, nil
+	}
+	return r.WorkflowRepo.FindByExternalId(id)
+}
+
+func TestCreateWorkflowLosingTheRaceReturnsExistingID(t *testing.T) {
+	rc := newRealController(t)
+	w1, first := createAndLoad(t, rc, validCreateRequest("ext-race"))
+	if first == nil {
+		t.Fatalf("first create: %d %s", w1.Code, w1.Body.String())
+	}
+
+	rc.Ctrl.WorkflowRepo = &raceRepo{WorkflowRepo: rc.Ctrl.WorkflowRepo, misses: 1}
+	w := httptest.NewRecorder()
+	rc.Ctrl.handleCreateWorkflow(w, postJSON(t, "/api/workflows", validCreateRequest("ext-race")))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body %s", w.Code, w.Body.String())
+	}
+	var got models.CreateWorkflowResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &got)
+	if got.ID != first.ID {
+		t.Errorf("id = %d, want the existing %d", got.ID, first.ID)
 	}
 }

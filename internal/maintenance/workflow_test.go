@@ -425,3 +425,17 @@ func TestMaintainReportsLowestLiveIDError(t *testing.T) {
 		t.Error("run should continue after a lookup error")
 	}
 }
+
+type dupWorkflows struct{ engine.WorkflowRepo }
+
+func (dupWorkflows) Save(*domain.Workflow) (int64, error) {
+	return 0, errors.New("constraint failed: UNIQUE constraint failed: workflow.external_id (2067)")
+}
+
+// Two nodes starting together both see no instance; the one whose insert hits the unique index is fine.
+func TestEnsureInstanceLosingTheRaceIsNotAnError(t *testing.T) {
+	t.Setenv(config.MAINTENANCE_ENABLED, "")
+	if err := EnsureInstance(dupWorkflows{}, &fakeArchive{}, &fakeClock{now: t0}, "g1"); err != nil {
+		t.Errorf("EnsureInstance = %v, want nil", err)
+	}
+}
