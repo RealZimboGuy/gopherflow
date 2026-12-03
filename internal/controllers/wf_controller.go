@@ -153,6 +153,11 @@ func validateCreateWorkflow(ctx context.Context, req models.CreateWorkflowReques
 	if req.ExternalID == "" || req.ExecutorGroup == "" || req.WorkflowType == "" || req.BusinessKey == "" {
 		return errors.New("externalId, executorGroup, workflowType and businessKey are required")
 	}
+	if req.NextActivationOffset != "" {
+		if _, err := repository.ParsePostgresInterval(req.NextActivationOffset); err != nil {
+			return fmt.Errorf("nextActivationOffset: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -199,9 +204,11 @@ func createWorkflow(ctx context.Context, c *WorkflowsController, req models.Crea
 	if req.NextActivation != nil {
 		nextActivation = *req.NextActivation
 	} else if req.NextActivationOffset != "" {
-		// We cannot compute SQL interval here precisely like DB; schedule approximately using Go clock.
-		// For simplicity, set to now (engine can reschedule later if workflows use offsets).
-		nextActivation = now
+		dur, err := repository.ParsePostgresInterval(req.NextActivationOffset)
+		if err != nil {
+			return 0, fmt.Errorf("nextActivationOffset: %w", err)
+		}
+		nextActivation = now.Add(dur)
 	} else {
 		// default to NOW if not specified
 		nextActivation = now

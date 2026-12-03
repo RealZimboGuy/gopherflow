@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/models"
 )
 
@@ -293,4 +296,63 @@ func TestHandleUpdateWorkflowStateAndWait(t *testing.T) {
 			t.Errorf("status = %d, want 405", w.Code)
 		}
 	})
+}
+
+func createAndLoad(t *testing.T, rc *realController, req models.CreateWorkflowRequest) (*httptest.ResponseRecorder, *domain.Workflow) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	rc.Ctrl.handleCreateWorkflow(w, postJSON(t, "/api/workflows", req))
+	if w.Code != http.StatusOK {
+		return w, nil
+	}
+	stored, err := rc.Workflow.FindByExternalId(req.ExternalID)
+	if err != nil || stored == nil {
+		t.Fatalf("workflow was not persisted: %v", err)
+	}
+	return w, stored
+}
+
+func TestCreateWorkflowHonoursOffset(t *testing.T) {
+	rc := newRealController(t)
+	req := validCreateRequest("ext-offset")
+	req.NextActivationOffset = "2 hours"
+
+	w, stored := createAndLoad(t, rc, req)
+	if stored == nil {
+		t.Fatalf("status = %d, body %s", w.Code, w.Body.String())
+	}
+	want := time.Now().UTC().Add(2 * time.Hour)
+	if d := stored.NextActivation.Time.Sub(want); d < -time.Second || d > time.Second {
+		t.Errorf("next activation = %v, want about %v", stored.NextActivation.Time, want)
+	}
+}
+
+func TestCreateWorkflowRejectsBadOffset(t *testing.T) {
+	rc := newRealController(t)
+	req := validCreateRequest("ext-bad-offset")
+	req.NextActivationOffset = "soon"
+
+	w, _ := createAndLoad(t, rc, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "nextActivationOffset") {
+		t.Errorf("body %q does not name nextActivationOffset", w.Body.String())
+	}
+}
+
+func TestCreateWorkflowNextActivationWinsOverOffset(t *testing.T) {
+	rc := newRealController(t)
+	at := time.Now().UTC().Add(5 * time.Hour).Truncate(time.Second)
+	req := validCreateRequest("ext-both")
+	req.NextActivation = &at
+	req.NextActivationOffset = "2 hours"
+
+	w, stored := createAndLoad(t, rc, req)
+	if stored == nil {
+		t.Fatalf("status = %d, body %s", w.Code, w.Body.String())
+	}
+	if d := stored.NextActivation.Time.Sub(at); d < -time.Second || d > time.Second {
+		t.Errorf("next activation = %v, want %v", stored.NextActivation.Time, at)
+	}
 }
