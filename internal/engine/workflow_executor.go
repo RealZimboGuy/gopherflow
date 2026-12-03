@@ -214,6 +214,10 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 					childReq.ExternalId = uuid.String()
 				}
 
+				if childReq.InitialState != "" {
+					slog.WarnContext(ctx, "ChildWorkflowRequest.InitialState is not supported yet and is ignored; the child starts at its type's initial state",
+						"parent_id", w.GetWorkflowData().ID, "type", childReq.WorkflowType, "requested_state", childReq.InitialState)
+				}
 				slog.InfoContext(ctx, "Creating child workflow",
 					"parent_id", w.GetWorkflowData().ID,
 					"type", childReq.WorkflowType,

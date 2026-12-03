@@ -7,7 +7,7 @@ type ChildWorkflowRequest struct {
 	WorkflowType   string            // Type of child workflow to spawn
 	BusinessKey    string            // Business key for the child workflow
 	ExternalId     string            // External Id for the child workflow
-	InitialState   string            // Initial state for the child workflow
+	InitialState   string            // Not supported yet and ignored (a warning is logged): the child starts at its type's initial state
 	StateVariables map[string]string // Initial state variables for the child workflow
 }
 
