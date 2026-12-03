@@ -49,6 +49,9 @@ type fakeArchive struct {
 	alwaysFull  bool
 }
 
+// ReleaseAtRestExternalID frees nothing: in these tests no instance at rest holds the id.
+func (f *fakeArchive) ReleaseAtRestExternalID(string, string) (int64, error) { return 0, nil }
+
 func next(res *[]int) int {
 	if len(*res) == 0 {
 		return 0
@@ -437,5 +440,52 @@ func TestEnsureInstanceLosingTheRaceIsNotAnError(t *testing.T) {
 	t.Setenv(config.MAINTENANCE_ENABLED, "")
 	if err := EnsureInstance(dupWorkflows{}, &fakeArchive{}, &fakeClock{now: t0}, "g1"); err != nil {
 		t.Errorf("EnsureInstance = %v, want nil", err)
+	}
+}
+
+// finishedHolder simulates a finished maintenance instance holding the external id: the first insert hits the
+// unique index, ReleaseAtRestExternalID frees the id, and the second insert succeeds.
+type finishedHolder struct {
+	engine.WorkflowRepo
+	held  bool
+	saved int
+}
+
+func (f *finishedHolder) Save(*domain.Workflow) (int64, error) {
+	if f.held {
+		return 0, errors.New("constraint failed: UNIQUE constraint failed: workflow.external_id (2067)")
+	}
+	f.saved++
+	return 9, nil
+}
+
+type releasingArchive struct {
+	fakeArchive
+	holder   *finishedHolder
+	released []string
+}
+
+func (a *releasingArchive) ReleaseAtRestExternalID(workflowType, externalID string) (int64, error) {
+	a.released = append(a.released, workflowType+"|"+externalID)
+	if a.holder.held {
+		a.holder.held = false
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func TestEnsureInstanceReplacesFinishedInstance(t *testing.T) {
+	t.Setenv(config.MAINTENANCE_ENABLED, "")
+	holder := &finishedHolder{held: true}
+	archive := &releasingArchive{holder: holder}
+
+	if err := EnsureInstance(holder, archive, &fakeClock{now: t0}, "g1"); err != nil {
+		t.Fatalf("EnsureInstance: %v", err)
+	}
+	if holder.saved != 1 {
+		t.Errorf("new instances saved = %d, want 1", holder.saved)
+	}
+	if len(archive.released) != 1 || archive.released[0] != WorkflowType+"|gopherflowMaintenance:g1" {
+		t.Errorf("released = %v", archive.released)
 	}
 }

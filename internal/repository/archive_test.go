@@ -13,15 +13,29 @@ import (
 const day = 24 * time.Hour
 
 // insertWF inserts a workflow row directly with explicit status, group, modified and parent.
+// insertWFSeq numbers the external ids insertWF hands out once "ext" is taken.
+var insertWFSeq int
+
 func insertWF(t *testing.T, db *sql.DB, status, group string, modified time.Time, parent int64) int64 {
 	t.Helper()
 	var p interface{}
 	if parent != 0 {
 		p = parent
 	}
+	// External ids are unique among live rows: the first live row gets "ext", which the restore tests rely on
+	// once the others are archived; any row inserted while "ext" is taken gets a numbered one.
+	ext := "ext"
+	var taken int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM workflow WHERE external_id = 'ext'`).Scan(&taken); err != nil {
+		t.Fatalf("count ext: %v", err)
+	}
+	if taken > 0 {
+		insertWFSeq++
+		ext = fmt.Sprintf("ext-%d", insertWFSeq)
+	}
 	res, err := db.Exec(`INSERT INTO workflow (status, execution_count, retry_count, created, modified, executor_group, workflow_type, external_id, business_key, state, parent_workflow_id)
-		VALUES (?, 0, 0, ?, ?, ?, 'T', 'ext', 'bk', 'End', ?)`,
-		status, formatDateInDatabase(modified), formatDateInDatabase(modified), group, p)
+		VALUES (?, 0, 0, ?, ?, ?, 'T', ?, 'bk', 'End', ?)`,
+		status, formatDateInDatabase(modified), formatDateInDatabase(modified), group, ext, p)
 	if err != nil {
 		t.Fatalf("insert workflow: %v", err)
 	}
@@ -433,9 +447,15 @@ func TestFindArchivedChildren(t *testing.T) {
 func TestLowestLiveID(t *testing.T) {
 	r, db, clock := newArchiveRepo(t)
 	now := clock.Now()
-	insertWF(t, db, "FINISHED", "default", now, 0)
+	// A row at rest does not count.
+	done := insertWF(t, db, "FINISHED", "default", now, 0)
+	if _, found, err := r.LowestLiveID("T", "ext"); err != nil || found {
+		t.Fatalf("LowestLiveID found a FINISHED row: %v, %v", found, err)
+	}
+	if _, err := db.Exec(`DELETE FROM workflow WHERE id = ?`, done); err != nil {
+		t.Fatal(err)
+	}
 	live1 := insertWF(t, db, "IN_PROGRESS", "default", now, 0)
-	insertWF(t, db, "NEW", "default", now, 0)
 
 	id, found, err := r.LowestLiveID("T", "ext")
 	if err != nil || !found || id != live1 {
@@ -642,5 +662,34 @@ func TestRestoreRefusedWhenFinishedOtherTypeHoldsExternalID(t *testing.T) {
 	}
 	if c := count(t, db, `SELECT COUNT(*) FROM workflow`); c != 1 {
 		t.Fatalf("live workflows = %d; want 1", c)
+	}
+}
+
+func TestReleaseAtRestExternalID(t *testing.T) {
+	r, db, clock := newArchiveRepo(t)
+	done := insertWF(t, db, "FINISHED", "default", clock.Now(), 0) // holds "ext"
+
+	n, err := r.ReleaseAtRestExternalID("T", "ext")
+	if err != nil || n != 1 {
+		t.Fatalf("ReleaseAtRestExternalID = %d, %v; want 1, nil", n, err)
+	}
+	var ext string
+	if err := db.QueryRow(`SELECT external_id FROM workflow WHERE id = ?`, done).Scan(&ext); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("ext#ended-%d", done); ext != want {
+		t.Errorf("external id = %q, want %q", ext, want)
+	}
+
+	// A live holder, or one of another type, is never touched.
+	live := insertWF(t, db, "IN_PROGRESS", "default", clock.Now(), 0) // takes "ext" again
+	if n, err := r.ReleaseAtRestExternalID("T", "ext"); err != nil || n != 0 {
+		t.Fatalf("live holder: ReleaseAtRestExternalID = %d, %v; want 0, nil", n, err)
+	}
+	if n, err := r.ReleaseAtRestExternalID("Other", "ext"); err != nil || n != 0 {
+		t.Fatalf("other type: ReleaseAtRestExternalID = %d, %v; want 0, nil", n, err)
+	}
+	if err := db.QueryRow(`SELECT external_id FROM workflow WHERE id = ?`, live).Scan(&ext); err != nil || ext != "ext" {
+		t.Errorf("live row external id = %q, %v", ext, err)
 	}
 }

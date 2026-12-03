@@ -380,6 +380,27 @@ func (r *ArchiveRepository) LowestLiveID(workflowType, externalID string) (id in
 	return lowestLiveID(r.db, workflowType, externalID)
 }
 
+// ReleaseAtRestExternalID frees an external id held by a workflow of this type that is at rest, by renaming
+// its external id to <external id>#ended-<id>. A new live workflow can then take the id. Live holders and
+// holders of another type are left alone. It returns how many rows were renamed.
+func (r *ArchiveRepository) ReleaseAtRestExternalID(workflowType, externalID string) (int64, error) {
+	var id int64
+	err := r.db.QueryRow(`SELECT id FROM workflow WHERE workflow_type = `+placeholder(1)+
+		` AND external_id = `+placeholder(2)+` AND status IN (`+atRestList()+`)`, workflowType, externalID).Scan(&id)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	res, err := r.db.Exec(`UPDATE workflow SET external_id = `+placeholder(1)+` WHERE id = `+placeholder(2)+
+		` AND external_id = `+placeholder(3), fmt.Sprintf("%s#ended-%d", externalID, id), id, externalID)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // Restore moves the workflow, any archived ancestors, and their actions back to the live tables in one
 // transaction, sets modified = now on each restored workflow, and adds a RESTORED action to the
 // requested workflow. Returns ErrNotArchived or *ExternalIDInUseError when it cannot proceed.

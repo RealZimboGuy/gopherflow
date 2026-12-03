@@ -71,6 +71,7 @@ type ArchiveRepo interface {
 	FindArchivedActions(workflowID int64) (*[]domain.WorkflowAction, error)
 	FindArchivedChildren(parentID int64) (*[]domain.Workflow, error)
 	LowestLiveID(workflowType, externalID string) (int64, bool, error)
+	ReleaseAtRestExternalID(workflowType, externalID string) (int64, error)
 	Restore(id int64, username string) error
 }
 
