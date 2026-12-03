@@ -394,6 +394,7 @@ GopherFlow provides a REST API for programmatic interaction with workflows. A Po
 7. **Update State and Wait** - `POST /api/workflows/{id}/stateAndWait` - Update a workflow's state and wait for it to reach specific states (`{id}` may be the numeric ID or the external ID)
 8. **Get Executors** - `GET /api/executors` - The 20 most recently active nodes with their group, worker count, queue capacity, version and the busy workers and queue depth from their last heartbeat
 9. **Restore Archived Workflow** - `POST /api/workflows/{id}/restore` - Move an archived workflow (and any archived parent) back to the live tables
+10. **Signal Workflow** - `POST /api/workflows/{id}/signal` - Send a signal (`{"name": "approve", "payload": {"approved": "yes"}, "state": "Approved"}`) to a workflow; answers 202 with `{"signalId": ...}`. See [Signals](#signals)
 
 To use the Postman collection:
 1. Import the collection into Postman
@@ -663,6 +664,49 @@ if errors.As(err, &invalid) {
 
 Call it any time after `gopherflow.Setup`; the workflow runs once `app.Run` is
 running.
+
+### Signals
+
+A signal hands a waiting workflow some data, and optionally a new state,
+from outside: an approval, a webhook, a payment confirmation. Send one with
+`POST /api/workflows/{id}/signal` (admin; `{id}` may be the numeric or the
+external id) or from Go:
+
+```go
+signalID, err := app.Signal(ctx, workflowID, models.SignalRequest{
+	Name:    "approve",
+	Payload: map[string]string{"approved": "yes", "approver": "dana"},
+	State:   "", // optional: a state of the workflow to move to
+})
+```
+
+At the start of the workflow's next run the engine:
+
+- merges each pending signal's `payload` into the state variables, oldest
+  first, so a later signal wins over an earlier one;
+- sets the state variable `lastSignal` to the last signal's name;
+- moves the workflow to the last non-empty `state` given;
+- writes a `SIGNAL` entry per signal to the workflow's history.
+
+A waiting workflow is made due at once. A signal sent while the workflow is
+running is not lost: it is delivered as soon as that run ends, even if the
+run scheduled the next one hours away. So a state that waits for a signal can
+use a long offset as a safety net:
+
+```go
+func (w *OrderWorkflow) AwaitApproval(ctx context.Context) (*models.NextState, error) {
+	if w.StateVariables["approved"] == "yes" {
+		return &models.NextState{Name: "Ship"}, nil
+	}
+	return &models.NextState{Name: "AwaitApproval", NextExecutionOffset: "1 day"}, nil
+}
+```
+
+The API answers 400 for a signal without a name or with a state the workflow
+does not have, 404 for an unknown workflow and 409 for one that has ended
+(`FINISHED`, `FAILED` or `ERROR`). From Go these are an
+`*gopherflow.InvalidSignalError`, `gopherflow.ErrWorkflowNotFound` and
+`gopherflow.ErrWorkflowEnded`.
 
 ### Example: Spawning Children
 

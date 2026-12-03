@@ -56,6 +56,10 @@ func (r *stubRepo) GetChildrenByParentID(_ int64, _ bool) (*[]domain.Workflow, e
 func (r *stubRepo) FindPendingWorkflows(_ int, _ string) (*[]domain.Workflow, error) {
 	return nil, nil
 }
+func (r *stubRepo) SaveSignal(*domain.WorkflowSignal) (int64, error)      { return 1, nil }
+func (r *stubRepo) PendingSignals(int64) ([]domain.WorkflowSignal, error) { return nil, nil }
+func (r *stubRepo) ConsumeSignals(int64, string, string, []int64) error   { return nil }
+func (r *stubRepo) WakeIfSignalled(int64) error                           { return nil }
 func (r *stubRepo) ClaimPendingWorkflows(int64, string, []string, int, func([]int64)) (*[]domain.Workflow, error) {
 	return &[]domain.Workflow{}, nil
 }

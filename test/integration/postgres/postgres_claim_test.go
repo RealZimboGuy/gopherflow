@@ -30,3 +30,7 @@ func TestNodeSkipsUnknownTypes(t *testing.T) {
 func TestParentWakesWhenLastChildFinishes(t *testing.T) {
 	RunTestWithSetup(t, func(t *testing.T, port int) { common.CheckParentWakesWhenLastChildFinishes(t, openClaimDB(t)) })
 }
+
+func TestSignalDuringRunIsNotLost(t *testing.T) {
+	RunTestWithSetup(t, func(t *testing.T, port int) { common.CheckSignalDuringRunIsNotLost(t, openClaimDB(t)) })
+}

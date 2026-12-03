@@ -672,6 +672,52 @@
           "body": "{\n    \"id\": 15,\n    \"status\": \"FINISHED\",\n    \"executionCount\": 0,\n    \"retryCount\": 0,\n    \"created\": \"2026-01-17T13:41:55.145Z\",\n    \"modified\": \"2026-01-17T13:43:39.212Z\",\n    \"nextActivation\": \"2026-01-17T13:43:37.275Z\",\n    \"started\": \"2026-01-17T13:41:57.162Z\",\n    \"executorGroup\": \"default\",\n    \"workflowType\": \"GetIpWorkflow\",\n    \"externalId\": \"20c001f8-63a0-416c-8d2f-fe169e41e008\",\n    \"businessKey\": \"123822824s34\",\n    \"state\": \"Finish\",\n    \"stateVars\": {\n        \"createdBy\": \"admin\",\n        \"ip\": \"127.0.71.100\\n\",\n        \"name\": \"test\"\n    }\n}"
         }
       ]
+    },
+    {
+      "name": "workflow signal",
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "b5f0e8c4-daa6-465c-bded-50ca22b798b2",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"name\": \"approve\",\n    \"payload\": {\"approved\": \"yes\"},\n    \"state\": \"\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "http://localhost:8080/api/workflows/:id/signal",
+          "protocol": "http",
+          "host": [
+            "localhost"
+          ],
+          "port": "8080",
+          "path": [
+            "api",
+            "workflows",
+            ":id",
+            "signal"
+          ],
+          "variable": [
+            {
+              "key": "id",
+              "value": "1"
+            }
+          ]
+        }
+      },
+      "response": []
     }
   ]
 }

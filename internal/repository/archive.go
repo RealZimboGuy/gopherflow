@@ -150,6 +150,10 @@ func (r *ArchiveRepository) moveToArchive(ids []int64, cutoff time.Time) (int, e
 		append(append([]interface{}{}, idArgs...), idArgs2...)...); err != nil {
 		return 0, err
 	}
+	// Signals of an ended workflow are never delivered; the delivered ones are in the action history.
+	if _, err := tx.Exec(`DELETE FROM workflow_signal WHERE workflow_id IN (`+in+`)`, idArgs...); err != nil {
+		return 0, err
+	}
 	res, err := tx.Exec(`DELETE FROM workflow WHERE id IN (`+in+`)`+predicate(len(confirmed)+1),
 		append(idArgs, cutoffStr)...)
 	if err != nil {

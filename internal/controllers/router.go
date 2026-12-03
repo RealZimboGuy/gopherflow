@@ -18,6 +18,7 @@ func (c *WorkflowsController) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/workflows/{id}/state", c.RequireAdmin(c.handleUpdateWorkflowState))
 	mux.HandleFunc("POST /api/workflows/{id}/stateAndWait", c.RequireAdmin(c.handleUpdateWorkflowStateAndWait))
 	mux.HandleFunc("POST /api/workflows/{id}/statevars", c.RequireAdmin(c.handleUpdateStateVar))
+	mux.HandleFunc("POST /api/workflows/{id}/signal", c.RequireAdmin(c.handleSignalWorkflow))
 }
 func (c *ActionsController) RegisterRoutes() { c.Routes(http.DefaultServeMux) }
 

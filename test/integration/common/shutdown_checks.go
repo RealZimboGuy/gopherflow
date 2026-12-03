@@ -41,13 +41,11 @@ func (w *SleepyWorkflow) Init(ctx context.Context) (*models.NextState, error) {
 func CheckGracefulShutdownHandsBackWork(t *testing.T, app *gopherflow.App, cancel context.CancelFunc, runDone <-chan struct{}, openDB func() *sql.DB) {
 	t.Helper()
 	ctx := context.Background()
-	var ids []int64
 	for i := 0; i < 5; i++ {
-		id, err := app.StartWorkflow(ctx, models.CreateWorkflowRequest{ExternalID: fmt.Sprintf("sleepy-%d", i), ExecutorGroup: "default", WorkflowType: "SleepyWorkflow", BusinessKey: "bk"})
+		_, err := app.StartWorkflow(ctx, models.CreateWorkflowRequest{ExternalID: fmt.Sprintf("sleepy-%d", i), ExecutorGroup: "default", WorkflowType: "SleepyWorkflow", BusinessKey: "bk"})
 		if err != nil {
 			t.Fatalf("StartWorkflow %d: %v", i, err)
 		}
-		ids = append(ids, id)
 	}
 
 	db := openDB()

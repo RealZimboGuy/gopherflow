@@ -72,6 +72,11 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 		return
 	}
 
+	if err := deliverSignals(ctx, w, r, wa, executorID); err != nil {
+		slog.ErrorContext(ctx, "Error delivering signals", "error", err, "worker_id", workerID)
+		return
+	}
+
 	stateMap := w.StateTransitions()
 
 	//the database determines where we are and start at
@@ -325,6 +330,12 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 	if err != nil {
 		slog.ErrorContext(ctx, "Error clearing executor id", "error", err, "worker_id", workerID)
 		return
+	}
+	if !completed {
+		// A signal sent while this run held the workflow did not wake it; do it now.
+		if err := r.WakeIfSignalled(w.GetWorkflowData().ID); err != nil {
+			slog.ErrorContext(ctx, "Error waking workflow for pending signals", "error", err, "worker_id", workerID)
+		}
 	}
 	slog.InfoContext(ctx, "Workflow finished", "worker_id", workerID)
 

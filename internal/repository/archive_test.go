@@ -693,3 +693,26 @@ func TestReleaseAtRestExternalID(t *testing.T) {
 		t.Errorf("live row external id = %q, %v", ext, err)
 	}
 }
+
+// Archiving a workflow removes its signals: the workflow has ended, so they would never be delivered, and
+// each delivered one is already in the action history.
+func TestArchiveBatchDropsSignals(t *testing.T) {
+	r, db, clock := newArchiveRepo(t)
+	now := clock.Now()
+	id := insertWF(t, db, "FINISHED", "default", now.Add(-40*day), 0)
+	keep := insertWF(t, db, "IN_PROGRESS", "default", now, 0)
+	for _, wfID := range []int64{id, keep} {
+		if _, err := db.Exec(`INSERT INTO workflow_signal (workflow_id, name, created) VALUES (?, 's', ?)`, wfID, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := r.ArchiveBatch("default", now.Add(-30*day), 10); err != nil || n != 1 {
+		t.Fatalf("ArchiveBatch = %d, %v; want 1", n, err)
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow_signal WHERE workflow_id = ?`, id); c != 0 {
+		t.Errorf("signals of the archived workflow = %d, want 0", c)
+	}
+	if c := count(t, db, `SELECT COUNT(*) FROM workflow_signal WHERE workflow_id = ?`, keep); c != 1 {
+		t.Errorf("signals of the live workflow = %d, want 1", c)
+	}
+}

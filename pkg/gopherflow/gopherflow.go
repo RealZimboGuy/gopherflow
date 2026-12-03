@@ -210,6 +210,15 @@ func durationSetting(key string, fallback time.Duration) time.Duration {
 // InvalidCreateError is returned by StartWorkflow for a request that can never succeed as sent.
 type InvalidCreateError = engine.InvalidCreateError
 
+// InvalidSignalError is returned by Signal for a request that can never be accepted as sent.
+type InvalidSignalError = engine.InvalidSignalError
+
+// ErrWorkflowNotFound and ErrWorkflowEnded are returned by Signal.
+var (
+	ErrWorkflowNotFound = engine.ErrWorkflowNotFound
+	ErrWorkflowEnded    = engine.ErrWorkflowEnded
+)
+
 // StartWorkflow creates a workflow from Go code, the same way POST /api/workflows does, and wakes the engine
 // so it runs without waiting for the next poll. It is idempotent on the external id: when a workflow with
 // req.ExternalID already exists, its id is returned and nothing is created. A username stored in ctx under
@@ -226,6 +235,18 @@ func (a *App) StartWorkflow(ctx context.Context, req models.CreateWorkflowReques
 		a.Manager.Wakeup()
 	}
 	return id, nil
+}
+
+// Signal sends a signal to a workflow and returns the signal's id. At the start of the workflow's next run
+// the payload is merged into its state variables, the state variable lastSignal is set to req.Name and, when
+// req.State is not empty, the workflow moves to that state. A waiting workflow runs at once; a running one
+// picks the signal up as soon as its run ends.
+//
+// It returns ErrWorkflowNotFound for an unknown id, ErrWorkflowEnded for a FINISHED, FAILED or ERROR
+// workflow and an *InvalidSignalError for a request without a name or with a state the workflow does not
+// have.
+func (a *App) Signal(ctx context.Context, workflowID int64, req models.SignalRequest) (int64, error) {
+	return a.Manager.SendSignal(ctx, workflowID, req)
 }
 
 // Shutdown closes the database connection and resets the default HTTP mux. It

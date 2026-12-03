@@ -29,6 +29,9 @@ type MockWorkflowRepo struct {
 	IncrementRetryCounterAndSetNextActivationFunc func(id int64, activation time.Time) error
 	FindPendingWorkflowsFunc                      func(size int, executorGroup string) (*[]domain.Workflow, error)
 	GetChildrenByParentIDFunc                     func(parentID int64, onlyActive bool) (*[]domain.Workflow, error)
+	PendingSignalsFunc                            func(id int64) ([]domain.WorkflowSignal, error)
+	ConsumeSignalsFunc                            func(id int64, vars, state string, ids []int64) error
+	WakeIfSignalledFunc                           func(id int64) error
 	ClaimPendingWorkflowsFunc                     func(executorID int64, executorGroup string, types []string, limit int, beforeClaim func([]int64)) (*[]domain.Workflow, error)
 	MarkWorkflowAsScheduledForExecutionFunc       func(id int64, executorId int64, modified time.Time) bool
 	FindStuckWorkflowsFunc                        func(minutesRepair string, executorGroup string, limit int) (*[]domain.Workflow, error)
@@ -129,6 +132,26 @@ func (m *MockWorkflowRepo) FindPendingWorkflows(size int, executorGroup string) 
 		return m.FindPendingWorkflowsFunc(size, executorGroup)
 	}
 	return nil, nil
+}
+
+func (m *MockWorkflowRepo) SaveSignal(s *domain.WorkflowSignal) (int64, error) { return 1, nil }
+func (m *MockWorkflowRepo) PendingSignals(id int64) ([]domain.WorkflowSignal, error) {
+	if m.PendingSignalsFunc != nil {
+		return m.PendingSignalsFunc(id)
+	}
+	return nil, nil
+}
+func (m *MockWorkflowRepo) ConsumeSignals(id int64, vars, state string, ids []int64) error {
+	if m.ConsumeSignalsFunc != nil {
+		return m.ConsumeSignalsFunc(id, vars, state, ids)
+	}
+	return nil
+}
+func (m *MockWorkflowRepo) WakeIfSignalled(id int64) error {
+	if m.WakeIfSignalledFunc != nil {
+		return m.WakeIfSignalledFunc(id)
+	}
+	return nil
 }
 
 // ClaimPendingWorkflows uses ClaimPendingWorkflowsFunc when set; otherwise it claims the way SQLite does,
