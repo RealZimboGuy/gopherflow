@@ -50,7 +50,7 @@ func insertDue(t *testing.T, db *sql.DB, workflowType, externalID string, due ti
 	repo := repository.NewWorkflowRepository(db, core.NewRealClock())
 	now := time.Now().UTC()
 	if _, err := repo.Save(&domain.Workflow{Status: "NEW", Created: now, Modified: now, NextActivation: sql.NullTime{Time: due, Valid: true},
-		ExecutorGroup: "default", WorkflowType: workflowType, ExternalID: externalID, BusinessKey: "bk", State: "Init"}); err != nil {
+		ExecutorGroup: "default", WorkflowType: workflowType, ExternalID: externalID, BusinessKey: "bk"}); err != nil {
 		t.Fatalf("insert %s: %v", externalID, err)
 	}
 }

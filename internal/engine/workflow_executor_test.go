@@ -28,6 +28,7 @@ type MockWorkflowRepo struct {
 	ClearExecutorIdFunc                           func(id int64) error
 	IncrementRetryCounterAndSetNextActivationFunc func(id int64, activation time.Time) error
 	FindPendingWorkflowsFunc                      func(size int, executorGroup string) (*[]domain.Workflow, error)
+	GetChildrenByParentIDFunc                     func(parentID int64, onlyActive bool) (*[]domain.Workflow, error)
 	ClaimPendingWorkflowsFunc                     func(executorID int64, executorGroup string, types []string, limit int, beforeClaim func([]int64)) (*[]domain.Workflow, error)
 	MarkWorkflowAsScheduledForExecutionFunc       func(id int64, executorId int64, modified time.Time) bool
 	FindStuckWorkflowsFunc                        func(minutesRepair string, executorGroup string, limit int) (*[]domain.Workflow, error)
@@ -118,6 +119,9 @@ func (m *MockWorkflowRepo) IncrementRetryCounterAndSetNextActivation(id int64, a
 
 // Stubs for other interface methods not typically used in basic RunWorkflow tests but required by interface
 func (m *MockWorkflowRepo) GetChildrenByParentID(parentID int64, onlyActive bool) (*[]domain.Workflow, error) {
+	if m.GetChildrenByParentIDFunc != nil {
+		return m.GetChildrenByParentIDFunc(parentID, onlyActive)
+	}
 	return nil, nil
 }
 func (m *MockWorkflowRepo) FindPendingWorkflows(size int, executorGroup string) (*[]domain.Workflow, error) {
@@ -126,6 +130,7 @@ func (m *MockWorkflowRepo) FindPendingWorkflows(size int, executorGroup string) 
 	}
 	return nil, nil
 }
+
 // ClaimPendingWorkflows uses ClaimPendingWorkflowsFunc when set; otherwise it claims the way SQLite does,
 // from FindPendingWorkflowsFunc filtered to types, one MarkWorkflowAsScheduledForExecution per row.
 func (m *MockWorkflowRepo) ClaimPendingWorkflows(executorID int64, executorGroup string, types []string, limit int, beforeClaim func([]int64)) (*[]domain.Workflow, error) {
@@ -467,5 +472,125 @@ func TestInvalidOffsetMarksError(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no ERROR action naming the offset; got %v", errorTexts)
+	}
+}
+
+// childOf returns a workflow whose parent is 99, in state Step1.
+func childOf(m MockWorkflow) *MockWorkflow {
+	m.WorkflowData = domain.Workflow{ID: 5, State: "Step1", ParentWorkflowID: sql.NullInt64{Int64: 99, Valid: true}}
+	return &m
+}
+
+func wakeRecorder() (*MockWorkflowRepo, *[]int64) {
+	woken := &[]int64{}
+	return &MockWorkflowRepo{WakeParentWorkflowFunc: func(id int64) error { *woken = append(*woken, id); return nil }}, woken
+}
+
+func TestFinishedChildWakesParent(t *testing.T) {
+	repo, woken := wakeRecorder()
+	RunWorkflow(context.Background(), childOf(MockWorkflow{}), repo, &MockWorkflowActionRepo{}, 1, "w", nil)
+	if len(*woken) != 1 || (*woken)[0] != 99 {
+		t.Errorf("woken = %v, want [99]", *woken)
+	}
+}
+
+func TestPanickedChildWakesParent(t *testing.T) {
+	repo, woken := wakeRecorder()
+	RunWorkflow(context.Background(), childOf(MockWorkflow{ShouldPanic: true}), repo, &MockWorkflowActionRepo{}, 1, "w", nil)
+	if len(*woken) != 1 || (*woken)[0] != 99 {
+		t.Errorf("woken = %v, want [99]", *woken)
+	}
+}
+
+func TestFailedChildWakesParent(t *testing.T) {
+	repo, woken := wakeRecorder()
+	child := childOf(MockWorkflow{ShouldError: true})
+	child.WorkflowData.RetryCount = 10 // past MaxRetryCount 3: this error fails the workflow
+	RunWorkflow(context.Background(), child, repo, &MockWorkflowActionRepo{}, 1, "w", nil)
+	if len(*woken) != 1 || (*woken)[0] != 99 {
+		t.Errorf("woken = %v, want [99]", *woken)
+	}
+}
+
+func TestRetriedChildDoesNotWakeParent(t *testing.T) {
+	repo, woken := wakeRecorder()
+	RunWorkflow(context.Background(), childOf(MockWorkflow{ShouldError: true}), repo, &MockWorkflowActionRepo{}, 1, "w", nil)
+	if len(*woken) != 0 {
+		t.Errorf("woken = %v, want none (the child will retry)", *woken)
+	}
+}
+
+func TestTopLevelWorkflowWakesNobody(t *testing.T) {
+	repo, woken := wakeRecorder()
+	RunWorkflow(context.Background(), &MockWorkflow{WorkflowData: domain.Workflow{ID: 5, State: "Step1"}}, repo, &MockWorkflowActionRepo{}, 1, "w", nil)
+	if len(*woken) != 0 {
+		t.Errorf("woken = %v, want none", *woken)
+	}
+}
+
+// waitingParent goes Step1 -> Step1 with an offset, like a parent waiting for its children.
+type waitingParent struct{ MockWorkflow }
+
+func (p *waitingParent) StateTransitions() map[string][]string {
+	return map[string][]string{"Step1": {"Step1", string(models.StateEnd)}}
+}
+func (p *waitingParent) Step1(ctx context.Context) (models.NextState, error) {
+	return models.NextState{Name: "Step1", NextExecutionOffset: "1 hour"}, nil
+}
+
+// A child that ends while its parent is running cannot wake it (the parent is not IN_PROGRESS yet). The parent
+// notices at the end of its run and wakes itself.
+func TestParentWakesItselfWhenAChildEndedDuringItsRun(t *testing.T) {
+	calls := 0
+	var woken []int64
+	repo := &MockWorkflowRepo{
+		GetChildrenByParentIDFunc: func(parentID int64, onlyActive bool) (*[]domain.Workflow, error) {
+			calls++
+			if calls == 1 { // loaded at the start of the run
+				return &[]domain.Workflow{{ID: 6, Status: "IN_PROGRESS"}}, nil
+			}
+			return &[]domain.Workflow{{ID: 6, Status: "FINISHED"}}, nil
+		},
+		WakeParentWorkflowFunc: func(id int64) error { woken = append(woken, id); return nil },
+	}
+	p := &waitingParent{MockWorkflow{WorkflowData: domain.Workflow{ID: 7, State: "Step1"}}}
+	RunWorkflow(context.Background(), p, repo, &MockWorkflowActionRepo{}, 1, "w", nil)
+	if len(woken) != 1 || woken[0] != 7 {
+		t.Errorf("woken = %v, want [7]", woken)
+	}
+}
+
+func TestParentStaysAsleepWhenNoChildEnded(t *testing.T) {
+	var woken []int64
+	repo := &MockWorkflowRepo{
+		GetChildrenByParentIDFunc: func(int64, bool) (*[]domain.Workflow, error) {
+			return &[]domain.Workflow{{ID: 6, Status: "IN_PROGRESS"}}, nil
+		},
+		WakeParentWorkflowFunc: func(id int64) error { woken = append(woken, id); return nil },
+	}
+	p := &waitingParent{MockWorkflow{WorkflowData: domain.Workflow{ID: 7, State: "Step1"}}}
+	RunWorkflow(context.Background(), p, repo, &MockWorkflowActionRepo{}, 1, "w", nil)
+	if len(woken) != 0 {
+		t.Errorf("woken = %v, want none", woken)
+	}
+}
+
+// stateEcho records the workflow's in-memory state when Step1 runs.
+type stateEcho struct {
+	MockWorkflow
+	seen string
+}
+
+func (e *stateEcho) Step1(ctx context.Context) (models.NextState, error) {
+	e.seen = e.WorkflowData.State
+	return models.NextState{Name: string(models.StateEnd)}, nil
+}
+
+// A state reached within the same run sees itself as the workflow's current state.
+func TestInMemoryStateFollowsTransitions(t *testing.T) {
+	e := &stateEcho{MockWorkflow: MockWorkflow{WorkflowData: domain.Workflow{ID: 1, State: string(models.StateStart)}}}
+	RunWorkflow(context.Background(), e, &MockWorkflowRepo{}, &MockWorkflowActionRepo{}, 1, "w", nil)
+	if e.seen != "Step1" {
+		t.Errorf("state seen in Step1 = %q, want Step1", e.seen)
 	}
 }

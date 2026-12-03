@@ -691,29 +691,23 @@ func (w *MyParentWorkflow) SpawnChildren(ctx context.Context) (*models.NextState
 
 ### Example: Waiting for Children
 
+`WaitForChildren(onDone, onFailed, recheck)` on the embedded `core.BaseWorkflow`
+does the fan-in for you. While any child is still running it keeps the parent
+in its current state and runs it again after `recheck`. When every child has
+ended it moves to `onFailed` if any child ended `FAILED` or `ERROR` (and
+`onFailed` is not empty), otherwise to `onDone`.
+
 ```go
 func (w *MyParentWorkflow) WaitForChildren(ctx context.Context) (*models.NextState, error) {
-    children, err := w.GetChildWorkflows(ctx)
-    if err != nil {
-        return nil, err
-    }
-
-    allComplete := true
-    for _, child := range children {
-        if child.Status != models.WorkflowStatusFinished {
-            allComplete = false
-            break
-        }
-    }
-
-    if !allComplete {
-        // Wait and check again later
-        return &models.NextState{
-            Name:                "WaitForChildren",
-            NextExecutionOffset: "1 minute",
-        }, nil
-    }
-
-    return &models.NextState{Name: "Finish"}, nil
+    return w.BaseWorkflow.WaitForChildren("Finish", "HandleFailure", "10 minutes"), nil
 }
 ```
+
+The waiting state must list itself, `onDone` and `onFailed` in
+`StateTransitions` (for example `"WaitForChildren": {"WaitForChildren", "Finish", "HandleFailure"}`).
+
+The engine wakes the parent as soon as a child ends (`FINISHED`, `FAILED` or
+`ERROR`), including a child that ends while the parent is still running, so
+`recheck` is only a safety net and children do not need a state that sets
+`WakeParent`. `ChildrenStatus()` returns the counts (total, active, finished,
+failed and the failed ids) if you want to decide for yourself.

@@ -26,3 +26,7 @@ func TestTwoNodesNeverDoubleRun(t *testing.T) {
 func TestNodeSkipsUnknownTypes(t *testing.T) {
 	RunTestWithSetup(t, func(t *testing.T, port int) { common.CheckNodeSkipsUnknownTypes(t, openClaimDB(t)) })
 }
+
+func TestParentWakesWhenLastChildFinishes(t *testing.T) {
+	RunTestWithSetup(t, func(t *testing.T, port int) { common.CheckParentWakesWhenLastChildFinishes(t, openClaimDB(t)) })
+}

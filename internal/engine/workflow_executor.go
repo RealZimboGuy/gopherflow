@@ -40,16 +40,22 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 				DateTime:       time.Now(),
 			})
 			_ = r.UpdateWorkflowStatus(w.GetWorkflowData().ID, "ERROR")
+			wakeParentOnEnd(ctx, w, r, wa, executorID, "ERROR")
 		}
 	}()
 
 	slog.InfoContext(ctx, "Running workflow", "workflow_id", w.GetWorkflowData().ID, "worker_id", workerID)
 
+	var startChildren []domain.Workflow // children as loaded at the start of this run
+	createdChildren := false            // this run spawned children
+	completed := false                  // the workflow reached an end state in this run
+	parentWoken := false                // a state of this run returned WakeParent
 	if w.GetWorkflowData().ID > 0 {
 		children, err := r.GetChildrenByParentID(w.GetWorkflowData().ID, false)
 		if err != nil {
 			slog.WarnContext(ctx, "Failed to load child workflows", "error", err, "workflow_id", w.GetWorkflowData().ID)
 		} else if children != nil && len(*children) > 0 {
+			startChildren = *children
 			// Set children on the workflow instance if it supports it
 			if setter, ok := w.(interface{ SetChildWorkflows([]domain.Workflow) }); ok {
 				setter.SetChildWorkflows(*children)
@@ -102,6 +108,10 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 		if isEndState {
 			if processWorflowCompleted(ctx, w, r, wa, executorID, workerID, currentState) {
 				return
+			}
+			completed = true
+			if !parentWoken { // a state of this run already woke it
+				wakeParentOnEnd(ctx, w, r, wa, executorID, "FINISHED")
 			}
 			break
 		}
@@ -174,6 +184,7 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 		_, _ = wa.Save(&domain.WorkflowAction{WorkflowID: w.GetWorkflowData().ID, ExecutorID: executorID, ExecutionCount: w.GetWorkflowData().RetryCount, Type: "TRANSITION", Name: currentState, Text: "From " + currentState + " to " + nextState, DateTime: time.Now()})
 
 		currentState = nextState
+		w.GetWorkflowData().State = currentState
 
 		slog.InfoContext(ctx, "Updating workflow state", "workflow_id", w.GetWorkflowData().ID, "state", currentState, "worker_id", workerID)
 		//this also resets the retry count
@@ -195,6 +206,7 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 			if w.GetWorkflowData().ParentWorkflowID.Valid {
 				slog.InfoContext(ctx, "Waking up parent workflow", "workflow_id", w.GetWorkflowData().ID, "worker_id", workerID)
 				_, _ = wa.Save(&domain.WorkflowAction{WorkflowID: w.GetWorkflowData().ParentWorkflowID.Int64, ExecutorID: executorID, ExecutionCount: w.GetWorkflowData().ExecutionCount, Type: "CHILD_WAKE", Name: currentState, Text: "Child Initiated Wake", DateTime: time.Now()})
+				parentWoken = true
 				err := r.WakeParentWorkflow(w.GetWorkflowData().ParentWorkflowID.Int64)
 				if err != nil {
 					slog.ErrorContext(ctx, "Error waking up parent workflow", "error", err, "worker_id", workerID)
@@ -205,6 +217,7 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 		// Process any child workflow requests
 		childWorkflows := ns.ChildWorkflows
 		if len(childWorkflows) > 0 {
+			createdChildren = true
 			slog.InfoContext(ctx, "Processing child workflow requests", "workflow_id", w.GetWorkflowData().ID, "count", len(childWorkflows), "worker_id", workerID)
 			for _, childReq := range childWorkflows {
 
@@ -302,6 +315,10 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 
 	}
 
+	if !completed && (len(startChildren) > 0 || createdChildren) {
+		wakeSelfIfChildEnded(ctx, w, r, wa, executorID, startChildren)
+	}
+
 	_, _ = wa.Save(&domain.WorkflowAction{WorkflowID: w.GetWorkflowData().ID, ExecutorID: executorID, ExecutionCount: w.GetWorkflowData().RetryCount, Type: "FINISHED", Name: currentState, Text: "FINISHED", DateTime: time.Now()})
 	//clear out the executor id for another to possibly pick up the workflow
 	err = r.ClearExecutorId(w.GetWorkflowData().ID)
@@ -324,6 +341,51 @@ func processWorflowCompleted(ctx context.Context, w core.Workflow, r WorkflowRep
 	return false
 }
 
+// wakeParentOnEnd wakes the parent of a workflow that has just ended (FINISHED, FAILED or ERROR), so a parent
+// waiting on its children runs now instead of at its next recheck.
+func wakeParentOnEnd(ctx context.Context, w core.Workflow, r WorkflowRepo, wa WorkflowActionRepo, executorID int64, status string) {
+	parent := w.GetWorkflowData().ParentWorkflowID
+	if !parent.Valid {
+		return
+	}
+	_, _ = wa.Save(&domain.WorkflowAction{WorkflowID: parent.Int64, ExecutorID: executorID, ExecutionCount: w.GetWorkflowData().ExecutionCount,
+		Type: "CHILD_WAKE", Name: status, Text: fmt.Sprintf("Child %d ended %s", w.GetWorkflowData().ID, status), DateTime: time.Now()})
+	if err := r.WakeParentWorkflow(parent.Int64); err != nil {
+		slog.ErrorContext(ctx, "Error waking parent workflow", "error", err, "parent_id", parent.Int64)
+	}
+}
+
+// wakeSelfIfChildEnded runs at the end of a run that did not finish the workflow. A child that ended during
+// the run could not wake this workflow (a wake only reaches an IN_PROGRESS parent), so compare the children
+// now with those loaded at the start and wake this workflow if more of them have ended.
+func wakeSelfIfChildEnded(ctx context.Context, w core.Workflow, r WorkflowRepo, wa WorkflowActionRepo, executorID int64, startChildren []domain.Workflow) {
+	id := w.GetWorkflowData().ID
+	children, err := r.GetChildrenByParentID(id, false)
+	if err != nil || children == nil {
+		return
+	}
+	endedBefore := 0
+	for _, c := range startChildren {
+		if models.ChildEnded(c.Status) {
+			endedBefore++
+		}
+	}
+	endedNow := 0
+	for _, c := range *children {
+		if models.ChildEnded(c.Status) {
+			endedNow++
+		}
+	}
+	if endedNow <= endedBefore {
+		return
+	}
+	_, _ = wa.Save(&domain.WorkflowAction{WorkflowID: id, ExecutorID: executorID, ExecutionCount: w.GetWorkflowData().ExecutionCount,
+		Type: "CHILD_WAKE", Name: w.GetWorkflowData().State, Text: "A child ended during this run", DateTime: time.Now()})
+	if err := r.WakeParentWorkflow(id); err != nil {
+		slog.ErrorContext(ctx, "Error waking workflow after a child ended", "error", err, "workflow_id", id)
+	}
+}
+
 func processStateExecutionError(ctx context.Context, w core.Workflow, r WorkflowRepo, wa WorkflowActionRepo, executorID int64, workerID string, currentState string, callErr error, stats *StatsCollector) {
 	stats.Error()
 	slog.ErrorContext(ctx, "Error executing state method", "state", currentState, "error", callErr, "worker_id", workerID)
@@ -342,6 +404,7 @@ func processStateExecutionError(ctx context.Context, w core.Workflow, r Workflow
 		_ = r.UpdateWorkflowStatus(w.GetWorkflowData().ID, "FAILED")
 		_, _ = wa.Save(&domain.WorkflowAction{WorkflowID: w.GetWorkflowData().ID, ExecutorID: executorID, ExecutionCount: w.GetWorkflowData().ExecutionCount,
 			Type: "FAILED", Name: currentState, Text: fmt.Sprintf("Max retry count reached for workflow id:%d count :%d", w.GetWorkflowData().ID, w.GetWorkflowData().RetryCount), DateTime: time.Now()})
+		wakeParentOnEnd(ctx, w, r, wa, executorID, "FAILED")
 		return
 	}
 

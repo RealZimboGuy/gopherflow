@@ -47,6 +47,7 @@ func (r *shutdownRepo) UpdateState(id int64, state string) error {
 	r.states[id] = state
 	return nil
 }
+
 // ClearExecutorId is how a finished run gives up its claim: the row is no longer held.
 func (r *shutdownRepo) ClearExecutorId(id int64) error {
 	r.mu.Lock()

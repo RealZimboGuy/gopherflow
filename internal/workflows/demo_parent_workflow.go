@@ -127,61 +127,9 @@ func (w *DemoParentWorkflow) ParentSpawnChildren(ctx context.Context) (*models.N
 
 // ParentWaitForChildren checks if all children are complete
 func (w *DemoParentWorkflow) ParentWaitForChildren(ctx context.Context) (*models.NextState, error) {
-	slog.InfoContext(ctx, "Waiting for child workflows to complete", "workflow_id", w.WorkflowState.ID)
-
-	// Get all child workflows
-	children, err := w.GetChildWorkflows(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get child workflows: %w", err)
-	}
-
-	// Count how many children are complete
-	completedCount := 0
-	for _, child := range children {
-		if child.Status == "FINISHED" {
-			completedCount++
-			slog.InfoContext(ctx, "Child workflow is complete",
-				"child_id", child.ID,
-				"business_key", child.BusinessKey)
-		} else {
-			slog.InfoContext(ctx, "Child workflow is still running",
-				"child_id", child.ID,
-				"business_key", child.BusinessKey,
-				"status", child.Status)
-		}
-	}
-
-	// Parse children_count from state variables
-	expectedChildren := 2 // Default if we can't parse
-	if countStr, ok := w.StateVariables["children_count"]; ok {
-		if count, err := fmt.Sscanf(countStr, "%d", &expectedChildren); err != nil || count != 1 {
-			// If there's an error parsing, just use our default
-			expectedChildren = 2
-		}
-	}
-
-	// If not all children are complete, wait and check again later
-	if completedCount < expectedChildren {
-		slog.InfoContext(ctx, "Not all children complete, waiting",
-			"completed", completedCount,
-			"expected", expectedChildren)
-
-		// We'll check again in 5 seconds
-		return &models.NextState{
-			Name:                ParentWaitForChildren,
-			ActionLog:           fmt.Sprintf("Waiting for children: %d/%d complete", completedCount, expectedChildren),
-			NextExecutionOffset: "10 minutes",
-		}, nil
-	}
-
-	// All children are complete, collect their results
-	slog.InfoContext(ctx, "All children complete, proceeding to finish")
-
-	// In a real workflow, you might want to process results from children here
-	// For this demo, we just move to finish
-
-	return &models.NextState{
-		Name:      ParentFinish,
-		ActionLog: "All child workflows complete",
-	}, nil
+	cs := w.ChildrenStatus()
+	slog.InfoContext(ctx, "Waiting for child workflows", "workflow_id", w.WorkflowState.ID,
+		"total", cs.Total, "finished", cs.Finished, "failed", cs.Failed, "active", cs.Active)
+	// The engine wakes this workflow as soon as a child ends; the 10 minute recheck is only a safety net.
+	return w.WaitForChildren(ParentFinish, "", "10 minutes"), nil
 }
