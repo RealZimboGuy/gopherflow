@@ -27,7 +27,7 @@ services:
       retries: 30
 
   gopherflow:
-    image: juliangpurse/gopherflow:1.11.1
+    image: juliangpurse/gopherflow:1.11.2
     depends_on:
       postgres:
         condition: service_healthy
