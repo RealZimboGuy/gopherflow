@@ -84,3 +84,41 @@ func TestCreateWorkflowNew(t *testing.T) {
 		t.Errorf("saved %+v", wf)
 	}
 }
+
+func TestCreateWorkflowPriority(t *testing.T) {
+	repo := &createRepo{}
+	wm := newCreateManager(repo)
+
+	bad := createReq("ext-bad")
+	bad.Priority = "urgent"
+	var invalid *InvalidCreateError
+	if _, _, err := wm.CreateWorkflow(context.Background(), bad); !errors.As(err, &invalid) {
+		t.Fatalf("priority urgent: err = %v, want *InvalidCreateError", err)
+	}
+
+	low := createReq("ext-low")
+	low.Priority = "low"
+	if _, _, err := wm.CreateWorkflow(context.Background(), low); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := wm.CreateWorkflow(context.Background(), createReq("ext-normal")); err != nil {
+		t.Fatal(err)
+	}
+	if repo.saved[0].Priority != models.PriorityLow || repo.saved[1].Priority != models.PriorityNormal {
+		t.Errorf("saved priorities %d, %d; want low then normal", repo.saved[0].Priority, repo.saved[1].Priority)
+	}
+	if got := WorkflowResponse(repo.saved[0]).Priority; got != "low" {
+		t.Errorf("response priority = %q, want low", got)
+	}
+	if got := WorkflowResponse(repo.saved[1]).Priority; got != "normal" {
+		t.Errorf("response priority = %q, want normal", got)
+	}
+}
+
+func TestSearchRejectsUnknownPriority(t *testing.T) {
+	wm := newCreateManager(&createRepo{})
+	var invalid *InvalidRequestError
+	if _, err := wm.Search(models.SearchWorkflowRequest{Priority: "x"}); !errors.As(err, &invalid) {
+		t.Errorf("err = %v, want *InvalidRequestError", err)
+	}
+}

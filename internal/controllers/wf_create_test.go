@@ -392,3 +392,25 @@ func TestCreateWorkflowLosingTheRaceReturnsExistingID(t *testing.T) {
 		t.Errorf("id = %d, want the existing %d", got.ID, first.ID)
 	}
 }
+
+func TestCreateWorkflowPriorityOverREST(t *testing.T) {
+	rc := newRealController(t)
+	req := validCreateRequest("ext-low-rest")
+	req.Priority = "low"
+	w, stored := createAndLoad(t, rc, req)
+	if stored == nil || stored.Priority != models.PriorityLow {
+		t.Fatalf("status = %d, stored %+v; want a low-priority workflow", w.Code, stored)
+	}
+
+	bad := validCreateRequest("ext-bogus-rest")
+	bad.Priority = "bogus"
+	if w, _ := createAndLoad(t, rc, bad); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "priority") {
+		t.Errorf("status = %d, body %q; want 400 naming priority", w.Code, w.Body.String())
+	}
+
+	sw := httptest.NewRecorder()
+	rc.Ctrl.handleSearchWorkflows(sw, postJSON(t, "/api/workflows/search", map[string]any{"priority": "x"}))
+	if sw.Code != http.StatusBadRequest {
+		t.Errorf("search with priority x: status = %d, want 400", sw.Code)
+	}
+}

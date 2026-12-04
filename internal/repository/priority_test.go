@@ -60,3 +60,20 @@ func TestArchiveRestoreKeepsPriority(t *testing.T) {
 		t.Fatal("restored workflow lost its priority")
 	}
 }
+
+func TestSearchFiltersByPriority(t *testing.T) {
+	repo, _ := newWorkflowRepo(t)
+	for i, p := range []int{models.PriorityNormal, models.PriorityLow, models.PriorityLow} {
+		wf := newWorkflow("ext-s-" + string(rune('0'+i)))
+		wf.Priority = p
+		if _, err := repo.Save(wf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for prio, want := range map[string]int{"low": 2, "normal": 1, "": 3} {
+		got, err := repo.SearchWorkflows(models.SearchWorkflowRequest{Priority: prio})
+		if err != nil || len(*got) != want {
+			t.Errorf("search priority %q = %v, %v; want %d rows", prio, got, err, want)
+		}
+	}
+}

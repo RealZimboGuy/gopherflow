@@ -229,6 +229,9 @@ func (wm *WorkflowManager) Search(req models.SearchWorkflowRequest) (*models.Sea
 	if req.Limit > 1000 {
 		return nil, invalidRequest("limit cannot be greater than 1000")
 	}
+	if _, err := models.ParsePriority(req.Priority); err != nil {
+		return nil, invalidRequest("%v", err)
+	}
 	results, err := wm.WorkflowRepo.SearchWorkflows(req)
 	if err != nil {
 		return nil, err

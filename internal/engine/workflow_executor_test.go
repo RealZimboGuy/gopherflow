@@ -701,3 +701,24 @@ func (s *startEcho) Start(ctx context.Context) (models.NextState, error) {
 	s.startSeen = s.WorkflowData.State
 	return models.NextState{Name: "Step1"}, nil
 }
+
+// A child takes its parent's executor group and priority, not the node's group.
+func TestChildInheritsParentPriorityAndGroup(t *testing.T) {
+	t.Setenv("GFLOW_ENGINE_EXECUTOR_GROUP", "default")
+	var saved []domain.Workflow
+	repo := repoWithChildren()
+	inner := repo.SaveFunc
+	repo.SaveFunc = func(wf *domain.Workflow) (int64, error) {
+		saved = append(saved, *wf)
+		return inner(wf)
+	}
+	f := &fanIn{}
+	f.Setup(&domain.Workflow{ID: 7, State: "Spawn", ExecutorGroup: "batch", Priority: models.PriorityLow})
+	RunWorkflow(context.Background(), f, repo, &MockWorkflowActionRepo{}, 1, "w", nil)
+	if len(saved) != 1 {
+		t.Fatalf("saved %d children, want 1", len(saved))
+	}
+	if saved[0].ExecutorGroup != "batch" || saved[0].Priority != models.PriorityLow {
+		t.Errorf("child group %q priority %d; want batch and low", saved[0].ExecutorGroup, saved[0].Priority)
+	}
+}

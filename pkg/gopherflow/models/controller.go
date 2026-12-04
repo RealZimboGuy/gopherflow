@@ -13,6 +13,7 @@ type SearchWorkflowRequest struct {
 	BusinessKey   string `json:"businessKey"`
 	State         string `json:"state"`
 	Status        string `json:"status"`
+	Priority      string `json:"priority"` // "normal" or "low"; empty matches both
 	Limit         int64  `json:"limit"`
 	Offset        int64  `json:"offset"`
 	// Archived searches the archive tables instead of the live ones.

@@ -14,6 +14,9 @@ type CreateWorkflowRequest struct {
 	// Optional scheduling inputs
 	NextActivation       *time.Time `json:"nextActivation,omitempty"`
 	NextActivationOffset string     `json:"nextActivationOffset,omitempty"`
+	// Priority is "normal" (the default when empty) or "low". Low-priority work may hold at most
+	// GFLOW_ENGINE_LOW_PRIORITY_MAX_PERCENT of each node's workers.
+	Priority string `json:"priority,omitempty"`
 }
 
 // createWorkflowResponse is returned on successful creation.
@@ -41,6 +44,7 @@ type WorkflowApiResponse struct {
 	Started        time.Time         `json:"started,omitempty"`
 	ExecutorID     string            `json:"executorId,omitempty"`
 	ExecutorGroup  string            `json:"executorGroup"`
+	Priority       string            `json:"priority"`
 	WorkflowType   string            `json:"workflowType"`
 	ExternalID     string            `json:"externalId"`
 	BusinessKey    string            `json:"businessKey"`

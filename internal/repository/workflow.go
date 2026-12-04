@@ -768,6 +768,12 @@ func buildWhereClause(req models.SearchWorkflowRequest) (string, []interface{}) 
 		args = append(args, req.Status)
 		andClauses = append(andClauses, fmt.Sprintf("status = %s", placeholder(len(args))))
 	}
+	if req.Priority != "" {
+		if p, err := models.ParsePriority(req.Priority); err == nil { // the engine rejects anything else first
+			args = append(args, p)
+			andClauses = append(andClauses, fmt.Sprintf("priority = %s", placeholder(len(args))))
+		}
+	}
 
 	// If there are any OR-able clauses, group them in parentheses and AND with others
 	if len(orClauses) > 0 {

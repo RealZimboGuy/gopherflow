@@ -75,6 +75,7 @@ func WorkflowResponse(wf *domain.Workflow) models.WorkflowApiResponse {
 		Started:        wf.Started.Time,
 		ExecutorID:     wf.ExecutorID.String,
 		ExecutorGroup:  wf.ExecutorGroup,
+		Priority:       models.PriorityName(wf.Priority),
 		WorkflowType:   wf.WorkflowType,
 		ExternalID:     wf.ExternalID,
 		BusinessKey:    wf.BusinessKey,

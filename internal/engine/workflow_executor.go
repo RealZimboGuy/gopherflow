@@ -11,7 +11,6 @@ import (
 	"runtime/debug"
 	"time"
 
-	"github.com/RealZimboGuy/gopherflow/internal/config"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/core"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
 	models "github.com/RealZimboGuy/gopherflow/pkg/gopherflow/models"
@@ -262,7 +261,8 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 					Created:          time.Now(),
 					Modified:         time.Now(),
 					NextActivation:   sql.NullTime{Time: time.Now(), Valid: true},
-					ExecutorGroup:    config.GetSystemSettingString(config.ENGINE_EXECUTOR_GROUP),
+					ExecutorGroup:    w.GetWorkflowData().ExecutorGroup, // the parent's group and priority, not this node's
+					Priority:         w.GetWorkflowData().Priority,
 					ExternalID:       childReq.ExternalId,
 					WorkflowType:     childReq.WorkflowType,
 					BusinessKey:      childReq.BusinessKey,

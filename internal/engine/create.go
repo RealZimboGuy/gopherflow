@@ -38,6 +38,9 @@ func ValidateCreateRequest(req models.CreateWorkflowRequest) error {
 			return invalidCreate("nextActivationOffset: %v", err)
 		}
 	}
+	if _, err := models.ParsePriority(req.Priority); err != nil {
+		return invalidCreate("%v", err)
+	}
 	return nil
 }
 
@@ -103,6 +106,7 @@ func (wm *WorkflowManager) CreateWorkflow(ctx context.Context, req models.Create
 		BusinessKey:    req.BusinessKey,
 		State:          instance.InitialState(),
 	}
+	wf.Priority, _ = models.ParsePriority(req.Priority) // validated above
 	if len(stateVars) > 0 {
 		b, err := json.Marshal(stateVars)
 		if err != nil {
