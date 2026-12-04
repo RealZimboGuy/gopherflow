@@ -42,3 +42,15 @@ func TestArchivedLookupByExternalID(t *testing.T) {
 func TestSignalReopensFinishedWorkflow(t *testing.T) {
 	RunTestWithSetup(t, func(t *testing.T, port int) { common.CheckSignalReopensFinishedWorkflow(t, openClaimDB(t)) })
 }
+
+func TestLowPriorityCap(t *testing.T) {
+	RunTestWithSetup(t, func(t *testing.T, port int) { common.CheckLowPriorityCap(t, openClaimDB(t)) })
+}
+
+func TestLowPriorityPaused(t *testing.T) {
+	RunTestWithSetup(t, func(t *testing.T, port int) { common.CheckLowPriorityPaused(t, openClaimDB(t)) })
+}
+
+func TestLowPriorityKeptOnReopen(t *testing.T) {
+	RunTestWithSetup(t, func(t *testing.T, port int) { common.CheckLowPriorityKeptOnReopen(t, openClaimDB(t)) })
+}

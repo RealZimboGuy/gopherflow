@@ -3,7 +3,6 @@ package sqllite
 import (
 	"database/sql"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -17,41 +16,8 @@ func TestParentChildWorkflowRepository(t *testing.T) {
 		// Initialize fake clock
 		clock := integration.NewFakeClock(time.Now())
 
-		// Open database connection directly - we'll use the environment variables
-		// that have been set by RunTestWithSetup to ensure the file path is correct
-		dbName := os.Getenv("GFLOW_DATABASE_SQLLITE_FILE_NAME")
-		db, err := sql.Open("sqlite", dbName)
-		if err != nil {
-			t.Fatalf("Failed to open database: %v", err)
-		}
-		defer db.Close()
-
-		// Execute migrations directly since we're not using the full app setup
-		// This ensures the tables exist before running the tests
-		_, err = db.Exec(`
-			-- Initial schema for workflow table
-			CREATE TABLE IF NOT EXISTS workflow (
-				id INTEGER PRIMARY KEY AUTOINCREMENT,
-				status TEXT,
-				execution_count INT,
-				retry_count INT,
-				created TIMESTAMP,
-				modified TIMESTAMP,
-				next_activation TIMESTAMP,
-				started TIMESTAMP,
-				executor_id INT,
-				executor_group TEXT,
-				workflow_type TEXT,
-				external_id TEXT,
-				business_key TEXT,
-				state TEXT,
-				state_vars TEXT,
-				parent_workflow_id INTEGER NULL REFERENCES workflow(id)
-			);
-		`)
-		if err != nil {
-			t.Fatalf("Failed to create workflow table: %v", err)
-		}
+		// The real migrations, so the schema matches what the engine ships.
+		db := openClaimDB(t)
 
 		// Create workflow repository
 		wfRepo := repository.NewWorkflowRepository(db, clock)
