@@ -13,7 +13,7 @@ func TestDetailsClampsLongActionText(t *testing.T) {
 	tw := newTestWeb(t)
 	tw.seedDefinition(t, "DemoWorkflow")
 	id := tw.seedWorkflow(t, "ext-long-text")
-	long := "Signal received: " + strings.Repeat("30343230B2380000", 40)
+	long := "Signal received: " + strings.Repeat("A1B2C3D4E5F60718", 40)
 	for _, text := range []string{long, "short text"} {
 		if _, err := tw.Actions.Save(&domain.WorkflowAction{WorkflowID: id, ExecutorID: 1, Type: "LOG", Name: "n", Text: text}); err != nil {
 			t.Fatal(err)

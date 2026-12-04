@@ -166,7 +166,7 @@ func TestFailedRunReleasesAndChecksForSignals(t *testing.T) {
 func TestSignalHistoryRecordsKeysOnly(t *testing.T) {
 	wf := newSignalWF(map[string]string{})
 	_, actions := runWithSignals(t, wf, []domain.WorkflowSignal{
-		sig(7, "message 0420", "Step1", map[string]string{"msg": "30343230B2380000", "amount": "500"}),
+		sig(7, "approval", "Step1", map[string]string{"msg": "A1B2C3D4E5F60718", "amount": "500"}),
 		sig(8, "ping", "", nil),
 	})
 	got := map[string]string{}
@@ -175,13 +175,13 @@ func TestSignalHistoryRecordsKeysOnly(t *testing.T) {
 			got[a.Name] = a.Text
 		}
 	}
-	if want := "Signal received, moving to Step1: keys amount, msg"; got["message 0420"] != want {
-		t.Errorf("SIGNAL text = %q, want %q", got["message 0420"], want)
+	if want := "Signal received, moving to Step1: keys amount, msg"; got["approval"] != want {
+		t.Errorf("SIGNAL text = %q, want %q", got["approval"], want)
 	}
 	if want := "Signal received"; got["ping"] != want {
 		t.Errorf("SIGNAL text without payload = %q, want %q", got["ping"], want)
 	}
-	if wf.seen["msg"] != "30343230B2380000" {
+	if wf.seen["msg"] != "A1B2C3D4E5F60718" {
 		t.Errorf("payload value did not reach the state variables: %v", wf.seen)
 	}
 }
