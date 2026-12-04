@@ -18,7 +18,7 @@
             {{ range .Rows }}
             <tr class="odd:bg-white even:bg-gray-50">
                 <td class="px-4 py-2 border-b">{{ .ExecutorGroup }}</td>
-                <td class="px-4 py-2 border-b">{{ .WorkflowType }}</td>
+                <td class="px-4 py-2 border-b"><a href="/definitions?open={{ .WorkflowType }}" title="Open the workflow definition" class="text-cyan-700 hover:underline">{{ .WorkflowType }}</a></td>
                 <td class="px-4 py-2 border-b text-right">{{ .NewCount }}</td>
                 <td class="px-4 py-2 border-b text-right">{{ .ScheduledCount }}</td>
                 <td class="px-4 py-2 border-b text-right">{{ .ExecutingCount }}</td>

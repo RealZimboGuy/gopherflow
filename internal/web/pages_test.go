@@ -48,7 +48,7 @@ func TestOverviewHandler(t *testing.T) {
 
 	tw.Ctrl.overviewHandler(w, req)
 
-	assertRendered(t, w, "DemoWorkflow")
+	assertRendered(t, w, `<a href="/definitions?open=DemoWorkflow"`)
 }
 
 func TestOverviewHandlerWithNoWorkflows(t *testing.T) {
