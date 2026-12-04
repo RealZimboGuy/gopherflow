@@ -6,9 +6,8 @@ import (
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
 )
 
-// SaveSignal stores a signal for a workflow and returns its id. When the workflow is waiting (not held by
-// an executor, status NEW or IN_PROGRESS) it is made due now; a held workflow is woken when its run ends
-// (WakeIfSignalled).
+// SaveSignal stores a signal for a workflow and returns its id, then wakes the workflow (WakeIfSignalled).
+// A workflow held by an executor is woken when its run ends instead.
 func (r *WorkflowRepository) SaveSignal(s *domain.WorkflowSignal) (int64, error) {
 	base := `INSERT INTO workflow_signal (workflow_id, name, payload, target_state, created) VALUES (` +
 		placeholder(1) + `, ` + placeholder(2) + `, ` + placeholder(3) + `, ` + placeholder(4) + `, ` + nowFunc(r.clock) + `)`
@@ -26,10 +25,7 @@ func (r *WorkflowRepository) SaveSignal(s *domain.WorkflowSignal) (int64, error)
 			return 0, err
 		}
 	}
-	_, err := r.db.Exec(`UPDATE workflow SET next_activation = `+placeholder(1)+
-		` WHERE id = `+placeholder(2)+` AND executor_id IS NULL AND status IN ('NEW', 'IN_PROGRESS')`,
-		formatDateInDatabase(r.clock.Now()), s.WorkflowID)
-	return s.ID, err
+	return s.ID, r.WakeIfSignalled(s.WorkflowID)
 }
 
 // PendingSignals returns a workflow's undelivered signals, oldest first.
@@ -80,13 +76,17 @@ func (r *WorkflowRepository) ConsumeSignals(workflowID int64, stateVars string, 
 	return tx.Commit()
 }
 
-// WakeIfSignalled makes a waiting workflow due now when it has undelivered signals. The executor calls it
-// after a run that did not end the workflow, so a signal sent during the run is not left until the run's
-// own next activation.
+// WakeIfSignalled makes a workflow that no executor holds due now when it has undelivered signals. A
+// FINISHED or FAILED workflow is reopened (IN_PROGRESS, retry count 0); ERROR is left alone. It runs after
+// a signal is stored and at the end of every run, so a signal sent during a run is never left behind.
 func (r *WorkflowRepository) WakeIfSignalled(workflowID int64) error {
-	_, err := r.db.Exec(`UPDATE workflow SET next_activation = `+placeholder(1)+` WHERE id = `+placeholder(2)+
-		` AND status IN ('NEW', 'IN_PROGRESS') AND EXISTS (SELECT 1 FROM workflow_signal WHERE workflow_id = `+
-		placeholder(3)+` AND consumed IS NULL)`, formatDateInDatabase(r.clock.Now()), workflowID, workflowID)
+	// retry_count is set before status: MySQL evaluates SET assignments left to right.
+	_, err := r.db.Exec(`UPDATE workflow SET next_activation = `+placeholder(1)+`, modified = `+nowFunc(r.clock)+
+		`, retry_count = CASE WHEN status IN ('FINISHED', 'FAILED') THEN 0 ELSE retry_count END`+
+		`, status = CASE WHEN status IN ('FINISHED', 'FAILED') THEN 'IN_PROGRESS' ELSE status END`+
+		` WHERE id = `+placeholder(2)+` AND executor_id IS NULL AND status IN ('NEW', 'IN_PROGRESS', 'FINISHED', 'FAILED')`+
+		` AND EXISTS (SELECT 1 FROM workflow_signal WHERE workflow_id = `+placeholder(3)+` AND consumed IS NULL)`,
+		formatDateInDatabase(r.clock.Now()), workflowID, workflowID)
 	return err
 }
 

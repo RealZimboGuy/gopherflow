@@ -338,12 +338,9 @@ func RunWorkflow(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Workfl
 		slog.ErrorContext(ctx, "Error clearing executor id", "error", err, "worker_id", workerID)
 		return
 	}
-	if !completed {
-		// A signal sent while this run held the workflow did not wake it; do it now.
-		if err := r.WakeIfSignalled(w.GetWorkflowData().ID); err != nil {
-			slog.ErrorContext(ctx, "Error waking workflow for pending signals", "error", err, "worker_id", workerID)
-		}
-	}
+	// A signal sent while this run held the workflow did not wake it; do it now (this reopens a workflow
+	// the run has just finished).
+	wakeForSignals(ctx, w, r)
 	slog.InfoContext(ctx, "Workflow finished", "worker_id", workerID)
 
 }
@@ -423,6 +420,12 @@ func processStateExecutionError(ctx context.Context, w core.Workflow, r Workflow
 		_, _ = wa.Save(&domain.WorkflowAction{WorkflowID: w.GetWorkflowData().ID, ExecutorID: executorID, ExecutionCount: w.GetWorkflowData().ExecutionCount,
 			Type: "FAILED", Name: currentState, Text: fmt.Sprintf("Max retry count reached for workflow id:%d count :%d", w.GetWorkflowData().ID, w.GetWorkflowData().RetryCount), DateTime: time.Now()})
 		wakeParentOnEnd(ctx, w, r, wa, executorID, "FAILED")
+		// Release the row so a signal can reopen it, then check for one sent during this run.
+		if err := r.ClearExecutorId(w.GetWorkflowData().ID); err != nil {
+			slog.ErrorContext(ctx, "Error clearing executor id", "error", err, "worker_id", workerID)
+			return
+		}
+		wakeForSignals(ctx, w, r)
 		return
 	}
 
@@ -470,4 +473,11 @@ func loadChildren(ctx context.Context, w core.Workflow, r WorkflowRepo) {
 		return
 	}
 	setter.SetChildWorkflows(*children)
+}
+
+// wakeForSignals makes the workflow due now if signals arrived while this run held it.
+func wakeForSignals(ctx context.Context, w core.Workflow, r WorkflowRepo) {
+	if err := r.WakeIfSignalled(w.GetWorkflowData().ID); err != nil {
+		slog.ErrorContext(ctx, "Error waking workflow for pending signals", "error", err, "workflow_id", w.GetWorkflowData().ID)
+	}
 }

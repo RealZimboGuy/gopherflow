@@ -137,3 +137,27 @@ func TestRunEndWakesForPendingSignal(t *testing.T) {
 		t.Errorf("WakeIfSignalled calls = %v, want [7]", woke)
 	}
 }
+
+// A run that finishes the workflow still checks for signals that arrived during it, so the workflow reopens.
+func TestCompletedRunChecksForSignals(t *testing.T) {
+	var woke []int64
+	repo := &MockWorkflowRepo{WakeIfSignalledFunc: func(id int64) error { woke = append(woke, id); return nil }}
+	RunWorkflow(context.Background(), &MockWorkflow{WorkflowData: domain.Workflow{ID: 5, State: "Step1"}}, repo, &MockWorkflowActionRepo{}, 1, "w", nil)
+	if len(woke) != 1 || woke[0] != 5 {
+		t.Errorf("WakeIfSignalled calls = %v, want [5]", woke)
+	}
+}
+
+// A workflow that fails for good is released (no executor) and checked for signals, so a signal can reopen it.
+func TestFailedRunReleasesAndChecksForSignals(t *testing.T) {
+	var cleared, woke []int64
+	repo := &MockWorkflowRepo{
+		ClearExecutorIdFunc: func(id int64) error { cleared = append(cleared, id); return nil },
+		WakeIfSignalledFunc: func(id int64) error { woke = append(woke, id); return nil },
+	}
+	wf := &MockWorkflow{ShouldError: true, WorkflowData: domain.Workflow{ID: 6, State: "Step1", RetryCount: 10}}
+	RunWorkflow(context.Background(), wf, repo, &MockWorkflowActionRepo{}, 1, "w", nil)
+	if len(cleared) != 1 || len(woke) != 1 || woke[0] != 6 {
+		t.Errorf("ClearExecutorId calls = %v, WakeIfSignalled calls = %v; want one each for 6", cleared, woke)
+	}
+}

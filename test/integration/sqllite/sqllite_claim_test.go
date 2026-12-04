@@ -36,3 +36,7 @@ func TestSignalDuringRunIsNotLost(t *testing.T) {
 func TestArchivedLookupByExternalID(t *testing.T) {
 	RunTestWithSetup(t, func(t *testing.T, port int) { common.CheckArchivedLookupByExternalID(t, openClaimDB(t)) })
 }
+
+func TestSignalReopensFinishedWorkflow(t *testing.T) {
+	RunTestWithSetup(t, func(t *testing.T, port int) { common.CheckSignalReopensFinishedWorkflow(t, openClaimDB(t)) })
+}

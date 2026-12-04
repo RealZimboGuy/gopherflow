@@ -3,6 +3,7 @@ package gopherflow
 import (
 	"context"
 	"database/sql"
+	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/models"
 	"io/fs"
 	"log"
@@ -213,11 +214,25 @@ type InvalidCreateError = engine.InvalidCreateError
 // InvalidSignalError is returned by Signal for a request that can never be accepted as sent.
 type InvalidSignalError = engine.InvalidSignalError
 
-// ErrWorkflowNotFound and ErrWorkflowEnded are returned by Signal.
+// Errors returned by the App's workflow operations.
 var (
+	// ErrWorkflowNotFound: no workflow has that id or external id (Restore: it is not archived).
 	ErrWorkflowNotFound = engine.ErrWorkflowNotFound
-	ErrWorkflowEnded    = engine.ErrWorkflowEnded
+	// ErrWorkflowEnded: Signal to a workflow in ERROR, which is never run again.
+	ErrWorkflowEnded = engine.ErrWorkflowEnded
+	// ErrWorkflowRunning: ChangeState on a workflow that is SCHEDULED or EXECUTING.
+	ErrWorkflowRunning = engine.ErrWorkflowRunning
+	// ErrWorkflowBusy: the workflow changed while ChangeState was locking it; retry.
+	ErrWorkflowBusy = engine.ErrWorkflowBusy
 )
+
+// InvalidRequestError is returned for a request that can never succeed as sent (a missing field, an
+// unknown state, a from-state that does not match, a search limit over 1000).
+type InvalidRequestError = engine.InvalidRequestError
+
+// ExternalIDInUseError is returned by Restore when a live workflow already has the archived workflow's
+// external id.
+type ExternalIDInUseError = repository.ExternalIDInUseError
 
 // StartWorkflow creates a workflow from Go code, the same way POST /api/workflows does, and wakes the engine
 // so it runs without waiting for the next poll. It is idempotent on the external id: when a workflow with
@@ -266,6 +281,75 @@ func (a *App) GetWorkflow(ctx context.Context, id int64) (*models.WorkflowApiRes
 // workflow has it, the most recently created archived one is returned.
 func (a *App) GetWorkflowByExternalID(ctx context.Context, externalID string) (*models.WorkflowApiResponse, error) {
 	return a.Manager.GetWorkflowByExternalID(externalID)
+}
+
+// ChangeState moves a workflow to req.State (merging req.StateVars) and makes it due at req.NextActivation,
+// now when nil, as POST /api/workflows/{id}/state does. A FINISHED, FAILED or ERROR workflow is reopened.
+// It returns the workflow after the change, ErrWorkflowNotFound, ErrWorkflowRunning while it is running,
+// ErrWorkflowBusy when it changed concurrently, or an *InvalidRequestError (unknown state, FromStates not
+// matching). The action log names the user in ctx (core.CtxKeyUsername), or "system".
+func (a *App) ChangeState(ctx context.Context, id int64, req models.ChangeStateRequest) (*models.WorkflowApiResponse, error) {
+	return a.Manager.ChangeState(ctx, id, req)
+}
+
+// ChangeStateByExternalID is ChangeState for the live workflow with the given external id.
+func (a *App) ChangeStateByExternalID(ctx context.Context, externalID string, req models.ChangeStateRequest) (*models.WorkflowApiResponse, error) {
+	wf, err := a.Manager.FindLiveByExternalID(externalID)
+	if err != nil {
+		return nil, err
+	}
+	return a.Manager.ChangeState(ctx, wf.ID, req)
+}
+
+// SetStateVariables merges vars into a workflow's state variables, as POST /api/workflows/{id}/statevars
+// does. A run in progress writes its own copy back when it ends; to hand a running workflow data, use Signal.
+func (a *App) SetStateVariables(ctx context.Context, id int64, vars map[string]string) error {
+	return a.Manager.SetStateVariables(ctx, id, vars)
+}
+
+// WaitForState polls a workflow every poll (1s when 0) until it is in one of states (any state when
+// empty) and returns it, as the createAndWait and stateAndWait requests do. Bound it with a ctx deadline;
+// it returns ctx's error when ctx ends first.
+func (a *App) WaitForState(ctx context.Context, id int64, states []string, poll time.Duration) (*models.WorkflowApiResponse, error) {
+	return a.Manager.WaitForState(ctx, id, states, poll)
+}
+
+// Restore moves an archived workflow back to the live tables, as POST /api/workflows/{id}/restore does.
+// It returns ErrWorkflowNotFound when the workflow is not archived and an *ExternalIDInUseError when a
+// live workflow has its external id.
+func (a *App) Restore(ctx context.Context, id int64) (*models.WorkflowApiResponse, error) {
+	return a.Manager.Restore(ctx, id)
+}
+
+// SearchWorkflows searches workflows (the archive when req.Archived is set), as POST
+// /api/workflows/search does. req.Limit is at most 1000.
+func (a *App) SearchWorkflows(ctx context.Context, req models.SearchWorkflowRequest) (*models.SearchWorkflowResponse, error) {
+	return a.Manager.Search(req)
+}
+
+// GetActions returns a workflow's action history (from the archive when it is archived), as GET
+// /api/actions/byWorkflowId/{id} does.
+func (a *App) GetActions(ctx context.Context, id int64) ([]domain.WorkflowAction, error) {
+	return a.Manager.GetActions(id)
+}
+
+// ListDefinitions returns the workflow definitions, as GET /api/definitions does.
+func (a *App) ListDefinitions(ctx context.Context) ([]domain.WorkflowDefinition, error) {
+	defs, err := a.Manager.ListWorkflowDefinitions()
+	if err != nil || defs == nil {
+		return nil, err
+	}
+	return *defs, nil
+}
+
+// GetDefinition returns one workflow definition by name, as GET /api/definitions/{name} does.
+func (a *App) GetDefinition(ctx context.Context, name string) (*domain.WorkflowDefinition, error) {
+	return a.Manager.GetWorkflowDefinitionByName(name)
+}
+
+// ListExecutors returns the 20 most recently active nodes, as GET /api/executors does.
+func (a *App) ListExecutors(ctx context.Context) ([]*domain.Executor, error) {
+	return a.Manager.ListExecutors(20)
 }
 
 // Shutdown closes the database connection and resets the default HTTP mux. It

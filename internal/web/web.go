@@ -14,7 +14,6 @@ import (
 	"github.com/RealZimboGuy/gopherflow/internal/controllers"
 	"github.com/RealZimboGuy/gopherflow/internal/engine"
 	"github.com/RealZimboGuy/gopherflow/internal/repository"
-	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/core"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/models"
 
@@ -317,18 +316,10 @@ func (wc *WebController) restoreHandler(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "invalid id", http.StatusBadRequest)
 		return
 	}
-	if wc.manager.ArchiveRepo == nil {
-		http.Error(w, "Workflow not found", http.StatusNotFound)
-		return
-	}
-	username := "unknown"
-	if u, ok := r.Context().Value(core.CtxKeyUsername).(string); ok && u != "" {
-		username = u
-	}
-	if err := wc.manager.ArchiveRepo.Restore(id, username); err != nil {
+	if _, err := wc.manager.Restore(r.Context(), id); err != nil {
 		var inUse *repository.ExternalIDInUseError
 		switch {
-		case errors.Is(err, repository.ErrNotArchived):
+		case errors.Is(err, engine.ErrWorkflowNotFound):
 			http.Error(w, "Workflow not found", http.StatusNotFound)
 		case errors.As(err, &inUse):
 			wc.renderDetails(w, r, id, err.Error(), http.StatusConflict)
@@ -338,7 +329,6 @@ func (wc *WebController) restoreHandler(w http.ResponseWriter, r *http.Request) 
 		}
 		return
 	}
-	wc.manager.Wakeup()
 	target := "/details/" + strconv.FormatInt(id, 10)
 	if r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("HX-Redirect", target)

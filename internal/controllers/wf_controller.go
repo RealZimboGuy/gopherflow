@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"strings"
 
 	"github.com/RealZimboGuy/gopherflow/internal/engine"
 	"github.com/RealZimboGuy/gopherflow/internal/repository"
@@ -15,7 +15,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -153,7 +152,6 @@ func (c *WorkflowsController) handleCreateAndWaitWorkflow(w http.ResponseWriter,
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-
 	var req models.CreateAndWaitRequest
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
@@ -161,20 +159,10 @@ func (c *WorkflowsController) handleCreateAndWaitWorkflow(w http.ResponseWriter,
 		http.Error(w, "invalid JSON payload", http.StatusBadRequest)
 		return
 	}
-	err := c.validateCreateWorkflow(r.Context(), req.CreateWorkflowRequest)
-	if err != nil {
+	if err := c.validateCreateWorkflow(r.Context(), req.CreateWorkflowRequest); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-
-	//enforce a mimimum of the check and wait seconds
-	if req.CheckSeconds < 1 {
-		req.CheckSeconds = 1
-	}
-	if req.WaitSeconds < 1 {
-		req.WaitSeconds = 1
-	}
-
 	id, err := createWorkflow(r.Context(), c, req.CreateWorkflowRequest)
 	if err != nil {
 		slog.Error("Failed to save workflow", "error", err)
@@ -182,36 +170,21 @@ func (c *WorkflowsController) handleCreateAndWaitWorkflow(w http.ResponseWriter,
 		return
 	}
 	c.WorkflowManager.Wakeup()
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(req.WaitSeconds)*time.Second)
-	defer cancel()
-	ticker := time.NewTicker(time.Duration(req.CheckSeconds) * time.Second) // check every
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			// Timeout reached
-			http.Error(w, "timeout waiting for workflow result", http.StatusGatewayTimeout)
-			return
-		case <-ticker.C:
-			// Try to fetch workflow result by ID
-			result, err := c.WorkflowManager.WorkflowRepo.FindByID(id)
-			if err == nil {
-				if len(req.WaitForStates) == 0 || contains(req.WaitForStates, result.State) {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusOK)
-					apiResult := mapWorkflowToApiWorkflow(result, id)
-					json.NewEncoder(w).Encode(apiResult)
-					return
-				}
-			}
-		}
-	}
+	c.waitAndRespond(w, r, id, req.WaitForStates, req.WaitSeconds, req.CheckSeconds)
 }
 
-func mapWorkflowToApiWorkflow(result *domain.Workflow, _ int64) models.WorkflowApiResponse {
-	return engine.WorkflowResponse(result)
+// waitAndRespond waits up to waitSeconds (at least 1) for the workflow to reach one of states, checking
+// every checkSeconds (at least 1), and writes it, or 504 on timeout.
+func (c *WorkflowsController) waitAndRespond(w http.ResponseWriter, r *http.Request, id int64, states []string, waitSeconds, checkSeconds int) {
+	waitSeconds, checkSeconds = max(waitSeconds, 1), max(checkSeconds, 1)
+	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(waitSeconds)*time.Second)
+	defer cancel()
+	wf, err := c.WorkflowManager.WaitForState(ctx, id, states, time.Duration(checkSeconds)*time.Second)
+	if err != nil {
+		writeOpError(w, err, "load workflow")
+		return
+	}
+	writeJSON(w, http.StatusOK, wf)
 }
 
 func (c *WorkflowsController) handleSearchWorkflows(w http.ResponseWriter, r *http.Request) {
@@ -219,45 +192,19 @@ func (c *WorkflowsController) handleSearchWorkflows(w http.ResponseWriter, r *ht
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-
 	var req models.SearchWorkflowRequest
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		slog.Error("Failed to decode request", "error", err)
 		http.Error(w, "invalid JSON payload", http.StatusBadRequest)
 		return
 	}
-
-	//max of 1000 results is allowed
-	if req.Limit > 1000 {
-		slog.Warn("limit cannot be greater than 1000")
-		http.Error(w, "limit cannot be greater than 1000", http.StatusBadRequest)
-		return
-	}
-
-	//if the external id is a duplicate, we return the existing workflow
-	results, err := c.WorkflowRepo.SearchWorkflows(req)
+	resp, err := c.WorkflowManager.Search(req)
 	if err != nil {
-		slog.Error("Failed to search workflows", "error", err)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(results)
+		writeOpError(w, err, "search workflows")
 		return
 	}
-	if results != nil {
-		searchResponse := models.SearchWorkflowResponse{
-			Results:   len(*results),
-			Offset:    req.Offset,
-			Workflows: *results,
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(searchResponse)
-		return
-	}
-
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleRestoreWorkflow moves an archived workflow (and its actions and archived children) back to the live tables.
@@ -271,34 +218,12 @@ func (c *WorkflowsController) handleRestoreWorkflow(w http.ResponseWriter, r *ht
 		http.Error(w, "id is an integer", http.StatusBadRequest)
 		return
 	}
-	if c.WorkflowManager.ArchiveRepo == nil {
-		http.Error(w, "workflow not found", http.StatusNotFound)
+	wf, err := c.WorkflowManager.Restore(actorContext(r), id)
+	if err != nil {
+		writeOpError(w, err, "restore workflow")
 		return
 	}
-	if err := c.WorkflowManager.ArchiveRepo.Restore(id, requestUsername(r)); err != nil {
-		var inUse *repository.ExternalIDInUseError
-		switch {
-		case errors.Is(err, repository.ErrNotArchived):
-			http.Error(w, "workflow not found", http.StatusNotFound)
-		case errors.As(err, &inUse):
-			http.Error(w, err.Error(), http.StatusConflict)
-		default:
-			slog.Error("Failed to restore workflow", "id", id, "error", err)
-			http.Error(w, "failed to restore workflow", http.StatusInternalServerError)
-		}
-		return
-	}
-	c.WorkflowManager.Wakeup()
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	result, err := c.WorkflowManager.WorkflowRepo.FindByID(id)
-	if err != nil || result == nil {
-		// the restore is committed; do not misreport it as a failure
-		slog.Error("Failed to load restored workflow", "id", id, "error", err)
-		json.NewEncoder(w).Encode(models.WorkflowApiResponse{ID: id})
-		return
-	}
-	json.NewEncoder(w).Encode(mapWorkflowToApiWorkflow(result, id))
+	writeJSON(w, http.StatusOK, wf)
 }
 
 // handleUpdateWorkflowState updates the workflow's state and optionally next activation, with optimistic lock semantics
@@ -307,23 +232,9 @@ func (c *WorkflowsController) handleUpdateWorkflowState(w http.ResponseWriter, r
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	idStr := r.PathValue("id")
-	if idStr == "" {
-		http.Error(w, "id is required", http.StatusBadRequest)
-		return
-	}
-	var wf *domain.Workflow
-	id, err := strconv.ParseInt(idStr, 10, 64)
-	if err == nil {
-		wf, _ = c.WorkflowRepo.FindByID(id)
-	}
-
-	// If not found by numeric ID, try as external ID
-	if wf == nil {
-		wf, _ = c.WorkflowRepo.FindByExternalId(idStr)
-	}
-	if wf == nil {
-		http.Error(w, "workflow not found", http.StatusNotFound)
+	wf, err := c.resolve(r)
+	if err != nil {
+		writeOpError(w, err, "load workflow")
 		return
 	}
 	var req models.UpdateWorkflowStateRequest
@@ -333,42 +244,11 @@ func (c *WorkflowsController) handleUpdateWorkflowState(w http.ResponseWriter, r
 		http.Error(w, "invalid JSON payload", http.StatusBadRequest)
 		return
 	}
-	if strings.TrimSpace(req.State) == "" {
-		http.Error(w, "state is required", http.StatusBadRequest)
+	if _, err := c.WorkflowManager.ChangeState(actorContext(r), wf.ID, models.ChangeStateRequest{State: req.State, NextActivation: req.NextActivation}); err != nil {
+		writeOpError(w, err, "update state")
 		return
 	}
-	if workflowIsRunning(wf) {
-		http.Error(w, errWorkflowExecuting, http.StatusConflict)
-		return
-	}
-	// Acquire lock via LockWorkflowByModified with current modified
-	// We first update next activation to now (or provided) and set IN_PROGRESS status atomically guarding by modified
-	next := time.Now()
-	if req.NextActivation != nil {
-		next = *req.NextActivation
-	}
-	locked := c.WorkflowRepo.LockWorkflowByModified(wf.ID, wf.Modified)
-	if !locked {
-		http.Error(w, "unable to acquire lock; workflow busy", http.StatusConflict)
-		return
-	}
-	// Set new state and desired next activation
-	if err := c.WorkflowRepo.UpdateState(wf.ID, req.State); err != nil {
-		slog.Error("UpdateState failed", "error", err)
-		http.Error(w, "failed to update state", http.StatusInternalServerError)
-		return
-	}
-	//add a log action
-	_, _ = c.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: 0, ExecutionCount: wf.RetryCount, Type: "LOG", Name: wf.State, Text: "User " + requestUsername(r) + " manually changed state to " + req.State, DateTime: time.Now()})
-
-	if err := c.WorkflowRepo.UpdateNextActivationSpecific(wf.ID, next); err != nil {
-		slog.Error("UpdateNextActivationSpecific failed", "error", err)
-		http.Error(w, "failed to update next activation", http.StatusInternalServerError)
-		return
-	}
-	c.WorkflowManager.Wakeup()
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(models.UpdateWorkflowStateResponse{OK: true})
+	writeJSON(w, http.StatusOK, models.UpdateWorkflowStateResponse{OK: true})
 }
 
 // handleUpdateWorkflowState updates the workflow's state and optionally next activation, with optimistic lock semantics
@@ -377,27 +257,11 @@ func (c *WorkflowsController) handleUpdateWorkflowStateAndWait(w http.ResponseWr
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	idStr := r.PathValue("id")
-	if idStr == "" {
-		http.Error(w, "id is required", http.StatusBadRequest)
+	wf, err := c.resolve(r)
+	if err != nil {
+		writeOpError(w, err, "load workflow")
 		return
 	}
-	// Try to parse id as int64
-	var wf *domain.Workflow
-	id, err := strconv.ParseInt(idStr, 10, 64)
-	if err == nil {
-		wf, _ = c.WorkflowRepo.FindByID(id)
-	}
-
-	// If not found by numeric ID, try as external ID
-	if wf == nil {
-		wf, _ = c.WorkflowRepo.FindByExternalId(idStr)
-	}
-	if wf == nil {
-		http.Error(w, "workflow not found", http.StatusNotFound)
-		return
-	}
-
 	var req models.UpdateWorkflowStateAndWaitRequest
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
@@ -405,92 +269,19 @@ func (c *WorkflowsController) handleUpdateWorkflowStateAndWait(w http.ResponseWr
 		http.Error(w, "invalid JSON payload", http.StatusBadRequest)
 		return
 	}
-	if strings.TrimSpace(req.UpdateWorkflowStateRequest.State) == "" {
-		http.Error(w, "state is required", http.StatusBadRequest)
-		return
+	change := models.ChangeStateRequest{
+		State:          req.UpdateWorkflowStateRequest.State,
+		NextActivation: req.UpdateWorkflowStateRequest.NextActivation,
+		FromStates:     req.FromStates,
 	}
-	//check the from state
-	if len(req.FromStates) > 0 && !contains(req.FromStates, wf.State) {
-		http.Error(w, fmt.Sprintf("current State: %s is not in the expected from states: %s", wf.State, req.FromStates), http.StatusBadRequest)
-		return
-	}
-
-	if workflowIsRunning(wf) {
-		http.Error(w, errWorkflowExecuting, http.StatusConflict)
-		return
-	}
-	// Acquire lock via LockWorkflowByModified with current modified
-	// We first update next activation to now (or provided) and set IN_PROGRESS status atomically guarding by modified
-	next := time.Now()
-	if req.UpdateWorkflowStateRequest.NextActivation != nil {
-		next = *req.UpdateWorkflowStateRequest.NextActivation
-	}
-	locked := c.WorkflowRepo.LockWorkflowByModified(wf.ID, wf.Modified)
-	if !locked {
-		http.Error(w, "unable to acquire lock; workflow busy", http.StatusConflict)
-		return
-	}
-	// Set new state and desired next activation
-	if err := c.WorkflowRepo.UpdateState(wf.ID, req.UpdateWorkflowStateRequest.State); err != nil {
-		slog.Error("UpdateState failed", "error", err)
-		http.Error(w, "failed to update state", http.StatusInternalServerError)
-		return
-	}
-	//add a log action
-	_, _ = c.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: 0, ExecutionCount: wf.RetryCount, Type: "LOG", Name: wf.State, Text: "User " + requestUsername(r) + " manually changed state to " + req.UpdateWorkflowStateRequest.State, DateTime: time.Now()})
-
 	if req.UpdateStateVarRequest.Key != "" {
-		// Parse current state vars JSON to map
-		vars := map[string]string{}
-		if wf.StateVars.Valid && wf.StateVars.String != "" {
-			_ = json.Unmarshal([]byte(wf.StateVars.String), &vars)
-		}
-		vars[req.UpdateStateVarRequest.Key] = req.UpdateStateVarRequest.Value
-		b, err := json.Marshal(vars)
-		if err != nil {
-			http.Error(w, "failed to serialize state vars", http.StatusInternalServerError)
-			return
-		}
-		if err := c.WorkflowRepo.SaveWorkflowVariablesAndTouch(wf.ID, string(b)); err != nil {
-			slog.Error("SaveWorkflowVariablesAndTouch failed", "error", err)
-			http.Error(w, "failed to update state var", http.StatusInternalServerError)
-			return
-		}
-		_, _ = c.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: 0, ExecutionCount: wf.RetryCount, Type: "LOG", Name: wf.State, Text: "User " + requestUsername(r) + " updated state var: " + req.UpdateStateVarRequest.Key, DateTime: time.Now()})
+		change.StateVars = map[string]string{req.UpdateStateVarRequest.Key: req.UpdateStateVarRequest.Value}
 	}
-
-	if err := c.WorkflowRepo.UpdateNextActivationSpecific(wf.ID, next); err != nil {
-		slog.Error("UpdateNextActivationSpecific failed", "error", err)
-		http.Error(w, "failed to update next activation", http.StatusInternalServerError)
+	if _, err := c.WorkflowManager.ChangeState(actorContext(r), wf.ID, change); err != nil {
+		writeOpError(w, err, "update state")
 		return
 	}
-	c.WorkflowManager.Wakeup()
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(req.WaitSeconds)*time.Second)
-	defer cancel()
-	ticker := time.NewTicker(time.Duration(req.CheckSeconds) * time.Second) // check every
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			// Timeout reached
-			http.Error(w, "timeout waiting for workflow result", http.StatusGatewayTimeout)
-			return
-		case <-ticker.C:
-			// Try to fetch workflow result by ID
-			result, err := c.WorkflowManager.WorkflowRepo.FindByID(wf.ID)
-			if err == nil {
-				if len(req.WaitForStates) == 0 || contains(req.WaitForStates, result.State) {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusOK)
-					apiResult := mapWorkflowToApiWorkflow(result, wf.ID)
-					json.NewEncoder(w).Encode(apiResult)
-					return
-				}
-			}
-		}
-	}
+	c.waitAndRespond(w, r, wf.ID, req.WaitForStates, req.WaitSeconds, req.CheckSeconds)
 }
 
 // handleUpdateStateVar upserts a single state var key/value; only modified date should change; action created.
@@ -499,23 +290,9 @@ func (c *WorkflowsController) handleUpdateStateVar(w http.ResponseWriter, r *htt
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	idStr := r.PathValue("id")
-	if idStr == "" {
-		http.Error(w, "id is required", http.StatusBadRequest)
-		return
-	}
-	var wf *domain.Workflow
-	id, err := strconv.ParseInt(idStr, 10, 64)
-	if err == nil {
-		wf, _ = c.WorkflowRepo.FindByID(id)
-	}
-
-	// If not found by numeric ID, try as external ID
-	if wf == nil {
-		wf, _ = c.WorkflowRepo.FindByExternalId(idStr)
-	}
-	if wf == nil {
-		http.Error(w, "workflow not found", http.StatusNotFound)
+	wf, err := c.resolve(r)
+	if err != nil {
+		writeOpError(w, err, "load workflow")
 		return
 	}
 	var req models.UpdateStateVarRequest
@@ -525,31 +302,11 @@ func (c *WorkflowsController) handleUpdateStateVar(w http.ResponseWriter, r *htt
 		http.Error(w, "invalid JSON payload", http.StatusBadRequest)
 		return
 	}
-	key := strings.TrimSpace(req.Key)
-	if key == "" {
-		http.Error(w, "key is required", http.StatusBadRequest)
+	if err := c.WorkflowManager.SetStateVariables(actorContext(r), wf.ID, map[string]string{req.Key: req.Value}); err != nil {
+		writeOpError(w, err, "update state var")
 		return
 	}
-	// Parse current state vars JSON to map
-	vars := map[string]string{}
-	if wf.StateVars.Valid && wf.StateVars.String != "" {
-		_ = json.Unmarshal([]byte(wf.StateVars.String), &vars)
-	}
-	vars[key] = req.Value
-	b, err := json.Marshal(vars)
-	if err != nil {
-		http.Error(w, "failed to serialize state vars", http.StatusInternalServerError)
-		return
-	}
-	if err := c.WorkflowRepo.SaveWorkflowVariablesAndTouch(wf.ID, string(b)); err != nil {
-		slog.Error("SaveWorkflowVariablesAndTouch failed", "error", err)
-		http.Error(w, "failed to update state var", http.StatusInternalServerError)
-		return
-	}
-	// Record action indicating which state var was updated
-	_, _ = c.WorkflowActionRepo.Save(&domain.WorkflowAction{WorkflowID: wf.ID, ExecutorID: 0, ExecutionCount: wf.RetryCount, Type: "LOG", Name: wf.State, Text: "User " + requestUsername(r) + " updated state var: " + key, DateTime: time.Now()})
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(models.UpdateStateVarResponse{OK: true})
+	writeJSON(w, http.StatusOK, models.UpdateStateVarResponse{OK: true})
 }
 
 // handleListWorkflowDefinitions returns a list of all workflow definitions
@@ -596,30 +353,58 @@ func (c *WorkflowsController) handleGetWorkflowDefinitionByName(w http.ResponseW
 	json.NewEncoder(w).Encode(def)
 }
 
-func contains(arr []string, val string) bool {
-	for _, item := range arr {
-		if item == val {
-			return true
-		}
-	}
-	return false
-}
-
-// requestUsername is the authenticated user of r, as set by the auth middleware for both console sessions and
-// API keys, or "unknown" when the request carries none. It names who did something in a workflow's action log.
 // errWorkflowExecuting is returned for a manual change to a workflow a worker holds.
 const errWorkflowExecuting = "workflow is executing, try again"
 
-// workflowIsRunning reports whether a worker has claimed the workflow and not yet let go of it.
-// A manual change made then would be overwritten when the worker finishes. Claiming and starting
-// both change modified, so the modified-guarded lock that follows closes the gap after this check.
-func workflowIsRunning(wf *domain.Workflow) bool {
-	return wf.Status == "SCHEDULED" || wf.Status == "EXECUTING"
-}
-
+// requestUsername is the authenticated user of r, as set by the auth middleware for both console sessions and
+// API keys, or "unknown" when the request carries none. It names who did something in a workflow's action log.
 func requestUsername(r *http.Request) string {
 	if u, ok := r.Context().Value(core.CtxKeyUsername).(string); ok && u != "" {
 		return u
 	}
 	return "unknown"
+}
+
+// actorContext returns the request context with the username the action log should record: the signed-in
+// user, or "unknown" as before when the request carries none.
+func actorContext(r *http.Request) context.Context {
+	return context.WithValue(r.Context(), core.CtxKeyUsername, requestUsername(r))
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// writeOpError maps an error from an engine operation to the REST status code: 400 for a request that can
+// never succeed, 404 not found, 409 running, busy or external id in use, 504 when a wait times out, 500
+// otherwise (logged; what names the operation in the message).
+func writeOpError(w http.ResponseWriter, err error, what string) {
+	var invalid *engine.InvalidRequestError
+	var inUse *repository.ExternalIDInUseError
+	switch {
+	case errors.As(err, &invalid):
+		http.Error(w, invalid.Msg, http.StatusBadRequest)
+	case errors.Is(err, engine.ErrWorkflowNotFound):
+		http.Error(w, "workflow not found", http.StatusNotFound)
+	case errors.Is(err, engine.ErrWorkflowRunning):
+		http.Error(w, errWorkflowExecuting, http.StatusConflict)
+	case errors.Is(err, engine.ErrWorkflowBusy), errors.As(err, &inUse):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, context.DeadlineExceeded):
+		http.Error(w, "timeout waiting for workflow result", http.StatusGatewayTimeout)
+	default:
+		slog.Error("Failed to "+what, "error", err)
+		http.Error(w, "failed to "+what, http.StatusInternalServerError)
+	}
+}
+
+// resolve finds the workflow named by the {id} path value, a numeric id or an external id.
+func (c *WorkflowsController) resolve(r *http.Request) (*domain.Workflow, error) {
+	ref := strings.TrimSpace(r.PathValue("id"))
+	if ref == "" {
+		return nil, &engine.InvalidRequestError{Msg: "id is required"}
+	}
+	return c.WorkflowManager.ResolveRef(ref)
 }

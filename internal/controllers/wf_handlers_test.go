@@ -160,7 +160,7 @@ func TestHandleUpdateWorkflowState(t *testing.T) {
 	})
 
 	t.Run("by external id", func(t *testing.T) {
-		req := postJSON(t, "/api/workflows/ext-update/state", models.UpdateWorkflowStateRequest{State: "Approve"})
+		req := postJSON(t, "/api/workflows/ext-update/state", models.UpdateWorkflowStateRequest{State: "Finish"})
 		req.SetPathValue("id", "ext-update")
 		w := httptest.NewRecorder()
 
@@ -168,6 +168,18 @@ func TestHandleUpdateWorkflowState(t *testing.T) {
 
 		if w.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200; body %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("unknown state", func(t *testing.T) {
+		req := postJSON(t, "/api/workflows/ext-update/state", models.UpdateWorkflowStateRequest{State: "NoSuchState"})
+		req.SetPathValue("id", "ext-update")
+		w := httptest.NewRecorder()
+
+		rc.Ctrl.handleUpdateWorkflowState(w, req)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("status = %d, want 400; body %s", w.Code, w.Body.String())
 		}
 	})
 

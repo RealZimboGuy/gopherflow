@@ -700,6 +700,50 @@ if errors.Is(err, gopherflow.ErrWorkflowNotFound) {
 fmt.Println(wf.Status, wf.State, wf.StateVars["customer"])
 ```
 
+### Managing workflows from Go
+
+Everything the REST API does to a workflow is also a method on the `App`; both
+run the same code, so the rules, the action log entries and the errors match.
+
+| REST | Go |
+|---|---|
+| `POST /api/workflows` | `app.StartWorkflow(ctx, req)` |
+| `GET /api/workflows/{id}`, `GET /api/workflowByExternalId/{id}` | `app.GetWorkflow(ctx, id)`, `app.GetWorkflowByExternalID(ctx, ext)` |
+| `POST /api/workflows/{id}/state` | `app.ChangeState(ctx, id, req)`, `app.ChangeStateByExternalID(ctx, ext, req)` |
+| `POST /api/workflows/{id}/statevars` | `app.SetStateVariables(ctx, id, vars)` |
+| `POST /api/workflows/{id}/signal` | `app.Signal(ctx, id, req)`, `app.SignalByExternalID(ctx, ext, req)` |
+| `POST /api/workflows/{id}/restore` | `app.Restore(ctx, id)` |
+| `createAndWait`, `stateAndWait` | the call above, then `app.WaitForState(ctx, id, states, poll)` |
+| `POST /api/workflows/search` | `app.SearchWorkflows(ctx, req)` |
+| `GET /api/actions/byWorkflowId/{id}` | `app.GetActions(ctx, id)` |
+| `GET /api/definitions`, `/api/definitions/{name}` | `app.ListDefinitions(ctx)`, `app.GetDefinition(ctx, name)` |
+| `GET /api/executors` | `app.ListExecutors(ctx)` |
+
+```go
+// Move a workflow on by hand, only if it is still waiting for approval.
+wf, err := app.ChangeState(ctx, id, models.ChangeStateRequest{
+	State:      "Ship",
+	FromStates: []string{"AwaitApproval"},
+	StateVars:  map[string]string{"approvedBy": "ops"},
+})
+switch {
+case errors.Is(err, gopherflow.ErrWorkflowRunning): // SCHEDULED or EXECUTING: try again
+case errors.Is(err, gopherflow.ErrWorkflowBusy):    // changed while locking: try again
+case errors.As(err, new(*gopherflow.InvalidRequestError)): // unknown state, FromStates mismatch
+}
+
+// Wait up to 30 seconds for it to finish.
+wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+defer cancel()
+wf, err = app.WaitForState(wctx, id, []string{"Done"}, time.Second)
+```
+
+A state change works on a workflow in any status except running, so it also
+reopens a `FINISHED`, `FAILED` or `ERROR` workflow. The target state must be a
+state of the workflow's type (the API answers 400 otherwise, which it did not
+before 1.14). The action log names the user in the context
+(`core.CtxKeyUsername`), or `system`.
+
 ### Signals
 
 A signal hands a waiting workflow some data, and optionally a new state,
@@ -738,11 +782,32 @@ func (w *OrderWorkflow) AwaitApproval(ctx context.Context) (*models.NextState, e
 }
 ```
 
+#### Signalling a workflow that has ended
+
+A signal to a `FINISHED` or `FAILED` workflow reopens it: it runs again with a
+fresh retry count. What happens next is up to the workflow's own states, which
+suits a payment that succeeded and later gets a chargeback:
+
+```go
+// Paid is an end state; Reverse is reached only by a signal.
+_, err := app.SignalByExternalID(ctx, "payment-42", models.SignalRequest{
+	Name:    "reversal",
+	State:   "Reverse",
+	Payload: map[string]string{"reason": "chargeback"},
+})
+```
+
+Without a `State`, the payload is merged and the workflow carries on from where
+it stopped: a `FINISHED` one ends again in its end state, a `FAILED` one retries
+the state that failed. A signal that arrives while the final run is still going
+reopens the workflow as soon as that run ends. An `ERROR` workflow (a panic or
+a bad transition) is not reopened; fix it with a manual state change. An
+archived workflow must be restored first.
+
 The API answers 400 for a signal without a name or with a state the workflow
-does not have, 404 for an unknown workflow and 409 for one that has ended
-(`FINISHED`, `FAILED` or `ERROR`). From Go these are an
-`*gopherflow.InvalidSignalError`, `gopherflow.ErrWorkflowNotFound` and
-`gopherflow.ErrWorkflowEnded`.
+does not have, 404 for an unknown workflow and 409 for one in `ERROR`. From Go
+these are an `*gopherflow.InvalidSignalError`, `gopherflow.ErrWorkflowNotFound`
+and `gopherflow.ErrWorkflowEnded`.
 
 ### Example: Spawning Children
 

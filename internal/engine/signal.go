@@ -21,9 +21,9 @@ const LastSignalVar = "lastSignal"
 // ErrWorkflowNotFound is returned by SendSignal for an id that is not a live workflow.
 var ErrWorkflowNotFound = errors.New("workflow not found")
 
-// ErrWorkflowEnded is returned by SendSignal for a workflow that is FINISHED, FAILED or ERROR: nothing
-// would ever deliver the signal.
-var ErrWorkflowEnded = errors.New("workflow has ended")
+// ErrWorkflowEnded is returned by SendSignal for a workflow in ERROR: it crashed and is never run again, so
+// nothing would deliver the signal. (FINISHED and FAILED workflows are reopened by a signal.)
+var ErrWorkflowEnded = errors.New("workflow is in ERROR")
 
 // InvalidSignalError is a signal request that can never be accepted as sent (no name, unknown state).
 type InvalidSignalError struct{ Msg string }
@@ -31,7 +31,10 @@ type InvalidSignalError struct{ Msg string }
 func (e *InvalidSignalError) Error() string { return e.Msg }
 
 // SendSignal stores a signal for a workflow and wakes the engine. The workflow runs again at once when it
-// is waiting; when it is running, the signal is delivered as soon as that run ends.
+// is waiting; when it is running, the signal is delivered as soon as that run ends. A FINISHED or FAILED
+// workflow is reopened: it runs again with a fresh retry count, in req.State when that is set (otherwise
+// a FINISHED workflow ends again and a FAILED one retries its failed state). What a signal means for an
+// ended workflow is up to the workflow's own states.
 func (wm *WorkflowManager) SendSignal(ctx context.Context, workflowID int64, req models.SignalRequest) (int64, error) {
 	if strings.TrimSpace(req.Name) == "" {
 		return 0, &InvalidSignalError{Msg: "name is required"}
@@ -43,12 +46,12 @@ func (wm *WorkflowManager) SendSignal(ctx context.Context, workflowID int64, req
 	if err != nil {
 		return 0, err
 	}
-	switch wf.Status {
-	case "FINISHED", "FAILED", "ERROR":
+	if wf.Status == "ERROR" {
 		return 0, ErrWorkflowEnded
 	}
 	if req.State != "" {
-		if !wm.hasState(wf.WorkflowType, req.State) {
+		// A type this node does not run cannot be checked here; the executor ignores an unknown state.
+		if ok, known := wm.stateCheck(wf.WorkflowType, req.State); known && !ok {
 			return 0, &InvalidSignalError{Msg: fmt.Sprintf("state %q is not a state of workflow type %s", req.State, wf.WorkflowType)}
 		}
 	}
@@ -67,19 +70,6 @@ func (wm *WorkflowManager) SendSignal(ctx context.Context, workflowID int64, req
 	slog.InfoContext(ctx, "Signal stored", "workflow_id", wf.ID, "signal", req.Name, "signal_id", id)
 	wm.Wakeup()
 	return id, nil
-}
-
-// hasState reports whether state is one of the states of workflowType's definition. An unregistered type
-// accepts no target state.
-func (wm *WorkflowManager) hasState(workflowType, state string) bool {
-	if wm.WorkflowRegistry == nil {
-		return false
-	}
-	factory, ok := (*wm.WorkflowRegistry)[workflowType]
-	if !ok {
-		return false
-	}
-	return definitionHasState(factory(), state)
 }
 
 func definitionHasState(w core.Workflow, state string) bool {

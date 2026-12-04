@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/core"
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/domain"
@@ -59,15 +60,36 @@ func TestSignalRequiresName(t *testing.T) {
 	}
 }
 
-func TestSignalFinishedWorkflow409(t *testing.T) {
+// ERROR is a crash and is never retried, so it takes no signals.
+func TestSignalErrorWorkflow409(t *testing.T) {
 	rc := newRealController(t)
-	for _, status := range []string{"FINISHED", "FAILED", "ERROR"} {
-		id := rc.seedWorkflow(t, "sig-done-"+status)
-		if err := rc.Workflow.UpdateWorkflowStatus(id, status); err != nil {
+	id := rc.seedWorkflow(t, "sig-error")
+	if err := rc.Workflow.UpdateWorkflowStatus(id, "ERROR"); err != nil {
+		t.Fatal(err)
+	}
+	if rr := postSignal(rc, strconv.FormatInt(id, 10), `{"name":"late"}`); rr.Code != http.StatusConflict {
+		t.Errorf("status = %d, want 409", rr.Code)
+	}
+}
+
+// A FINISHED or FAILED workflow is reopened by a signal: due now, IN_PROGRESS, with a fresh retry count.
+func TestSignalReopensFinishedAndFailed(t *testing.T) {
+	rc := newRealController(t)
+	for _, status := range []string{"FINISHED", "FAILED"} {
+		id := rc.seedWorkflow(t, "sig-reopen-"+status)
+		if _, err := rc.DB.Exec(`UPDATE workflow SET status = ?, retry_count = 5, next_activation = ? WHERE id = ?`,
+			status, time.Now().Add(24*time.Hour).UTC().Format("2006-01-02 15:04:05.000"), id); err != nil {
 			t.Fatal(err)
 		}
-		if rr := postSignal(rc, strconv.FormatInt(id, 10), `{"name":"late"}`); rr.Code != http.StatusConflict {
-			t.Errorf("%s: status = %d, want 409", status, rr.Code)
+		if rr := postSignal(rc, strconv.FormatInt(id, 10), `{"name":"reversal","state":"Review"}`); rr.Code != http.StatusAccepted {
+			t.Fatalf("%s: status = %d, want 202: %s", status, rr.Code, rr.Body.String())
+		}
+		wf, err := rc.Workflow.FindByID(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wf.Status != "IN_PROGRESS" || wf.RetryCount != 0 || !wf.NextActivation.Valid || wf.NextActivation.Time.After(time.Now().Add(time.Minute)) {
+			t.Errorf("%s: after signal status=%s retry=%d next=%v; want IN_PROGRESS, 0, now", status, wf.Status, wf.RetryCount, wf.NextActivation)
 		}
 	}
 }
