@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -114,8 +115,9 @@ func deliverSignals(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Wor
 				text += ", ignoring unknown state " + s.TargetState
 			}
 		}
-		if s.Payload != "" {
-			text += ": " + s.Payload
+		// Only the keys go into the history; the values are in the state variables.
+		if keys := signalKeys(s.Payload); len(keys) > 0 {
+			text += ": keys " + strings.Join(keys, ", ")
 		}
 		_, _ = wa.Save(&domain.WorkflowAction{WorkflowID: data.ID, ExecutorID: executorID, ExecutionCount: data.ExecutionCount,
 			Type: "SIGNAL", Name: s.Name, Text: text, DateTime: time.Now()})
@@ -134,4 +136,18 @@ func deliverSignals(ctx context.Context, w core.Workflow, r WorkflowRepo, wa Wor
 		data.RetryCount = 0
 	}
 	return nil
+}
+
+// signalKeys returns the sorted keys of a signal payload, or none when it is empty or unreadable.
+func signalKeys(payload string) []string {
+	var p map[string]string
+	if payload == "" || json.Unmarshal([]byte(payload), &p) != nil {
+		return nil
+	}
+	keys := make([]string, 0, len(p))
+	for k := range p {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }

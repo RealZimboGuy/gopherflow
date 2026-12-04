@@ -373,6 +373,11 @@ A node skips workflows whose type it has not registered and leaves them for a
 node that has, so nodes running different versions can share a database during
 a rolling deploy.
 
+**Upgrading from 1.15.0.** There is no migration. A `SIGNAL` history entry now
+lists the payload's keys (`Signal received: keys approved, approver`) instead of
+the whole payload; the values are still merged into the state variables. Entries
+written before the upgrade are left as they are.
+
 **Upgrading to 1.15.** Migration `000009` adds a `priority` column to the
 `workflow` and `workflow_archive` tables, and an index for claiming by priority
 (on Postgres and SQLite it covers only claimable rows). Existing rows become normal priority. On a large
@@ -822,7 +827,8 @@ At the start of the workflow's next run the engine:
   first, so a later signal wins over an earlier one;
 - sets the state variable `lastSignal` to the last signal's name;
 - moves the workflow to the last non-empty `state` given;
-- writes a `SIGNAL` entry per signal to the workflow's history.
+- writes a `SIGNAL` entry per signal to the workflow's history, naming the
+  payload's keys but not its values (those are in the state variables).
 
 A waiting workflow is made due at once. A signal sent while the workflow is
 running is not lost: it is delivered as soon as that run ends, even if the

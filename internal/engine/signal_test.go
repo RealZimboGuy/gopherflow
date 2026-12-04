@@ -161,3 +161,27 @@ func TestFailedRunReleasesAndChecksForSignals(t *testing.T) {
 		t.Errorf("ClearExecutorId calls = %v, WakeIfSignalled calls = %v; want one each for 6", cleared, woke)
 	}
 }
+
+// The history records the payload's keys, sorted, never its values.
+func TestSignalHistoryRecordsKeysOnly(t *testing.T) {
+	wf := newSignalWF(map[string]string{})
+	_, actions := runWithSignals(t, wf, []domain.WorkflowSignal{
+		sig(7, "message 0420", "Step1", map[string]string{"msg": "30343230B2380000", "amount": "500"}),
+		sig(8, "ping", "", nil),
+	})
+	got := map[string]string{}
+	for _, a := range actions {
+		if a.Type == "SIGNAL" {
+			got[a.Name] = a.Text
+		}
+	}
+	if want := "Signal received, moving to Step1: keys amount, msg"; got["message 0420"] != want {
+		t.Errorf("SIGNAL text = %q, want %q", got["message 0420"], want)
+	}
+	if want := "Signal received"; got["ping"] != want {
+		t.Errorf("SIGNAL text without payload = %q, want %q", got["ping"], want)
+	}
+	if wf.seen["msg"] != "30343230B2380000" {
+		t.Errorf("payload value did not reach the state variables: %v", wf.seen)
+	}
+}

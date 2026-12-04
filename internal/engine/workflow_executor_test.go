@@ -722,3 +722,33 @@ func TestChildInheritsParentPriorityAndGroup(t *testing.T) {
 		t.Errorf("child group %q priority %d; want batch and low", saved[0].ExecutorGroup, saved[0].Priority)
 	}
 }
+
+// laterWF schedules its next step at a specific time.
+type laterWF struct{ MockWorkflow }
+
+func (l *laterWF) Start(ctx context.Context) (models.NextState, error) {
+	return models.NextState{Name: "Step1", NextExecution: time.Now().Add(time.Hour)}, nil
+}
+
+// A specific next activation is logged as a plain timestamp, without Go's monotonic clock reading.
+func TestScheduleActivationTextIsPlainTimestamp(t *testing.T) {
+	var actions []domain.WorkflowAction
+	actRepo := &MockWorkflowActionRepo{SaveFunc: func(a *domain.WorkflowAction) (int64, error) {
+		actions = append(actions, *a)
+		return 1, nil
+	}}
+	wf := &laterWF{MockWorkflow: MockWorkflow{WorkflowData: domain.Workflow{ID: 1, State: string(models.StateStart)}}}
+	RunWorkflow(context.Background(), wf, &MockWorkflowRepo{}, actRepo, 1, "w", nil)
+	for _, a := range actions {
+		if a.Type == "SCHEDULE_ACTIVATION" {
+			if strings.Contains(a.Text, "m=") {
+				t.Errorf("activation text %q carries the monotonic clock", a.Text)
+			}
+			if _, err := time.Parse("2006-01-02 15:04:05 -0700 MST", a.Text); err != nil {
+				t.Errorf("activation text %q is not a plain timestamp: %v", a.Text, err)
+			}
+			return
+		}
+	}
+	t.Fatal("no SCHEDULE_ACTIVATION action written")
+}
