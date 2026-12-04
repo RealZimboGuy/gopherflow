@@ -231,6 +231,6 @@ func containsAction(actions []string, want string) bool {
 func (r *stubRepo) FindExecutingByExecutors(_ []int64, _ int) (*[]domain.Workflow, error) {
 	return nil, nil
 }
-func (r *stubRepo) GetOverdueSummary() (int, sql.NullTime, error) {
+func (r *stubRepo) GetOverdueSummary(int) (int, sql.NullTime, error) {
 	return 0, sql.NullTime{}, nil
 }

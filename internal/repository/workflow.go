@@ -826,21 +826,22 @@ func (r *WorkflowRepository) FindExecutingByExecutors(executorIDs []int64, limit
 // the whole backlog; a count of overdueCountCap+1 means "more than the cap".
 const overdueCountCap = 10000
 
-// GetOverdueSummary counts workflows that are due but not yet picked up (any
-// executor group), capped at overdueCountCap+1, and returns the oldest
-// next_activation among them.
-func (r *WorkflowRepository) GetOverdueSummary() (count int, oldest sql.NullTime, err error) {
-	return r.overdueSummary(overdueCountCap)
+// GetOverdueSummary counts workflows of the given priority that are due but not
+// yet picked up (any executor group), capped at overdueCountCap+1, and returns
+// the oldest next_activation among them.
+func (r *WorkflowRepository) GetOverdueSummary(priority int) (count int, oldest sql.NullTime, err error) {
+	return r.overdueSummary(priority, overdueCountCap)
 }
 
 // overdueSummary is GetOverdueSummary with the count capped at limit+1. The
 // oldest value is read from the bare column rather than MIN(): SQLite loses the
 // column type through an aggregate and would hand back an unscannable string.
-func (r *WorkflowRepository) overdueSummary(limit int) (count int, oldest sql.NullTime, err error) {
+func (r *WorkflowRepository) overdueSummary(priority int, limit int) (count int, oldest sql.NullTime, err error) {
 	where := `
 		WHERE ` + dateBeforeNow("next_activation", r.clock) + `
 		  AND status IN ('NEW', 'IN_PROGRESS')
-		  AND executor_id IS NULL`
+		  AND executor_id IS NULL
+		  AND priority = ` + strconv.Itoa(priority)
 	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM (SELECT 1 AS one FROM workflow%s LIMIT %d) capped`, where, limit+1)
 	if err = r.db.QueryRow(countQuery).Scan(&count); err != nil || count == 0 {
 		return count, oldest, err

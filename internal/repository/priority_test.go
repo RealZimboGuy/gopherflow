@@ -1,7 +1,9 @@
 package repository
 
 import (
+	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/models"
 )
@@ -75,5 +77,23 @@ func TestSearchFiltersByPriority(t *testing.T) {
 		if err != nil || len(*got) != want {
 			t.Errorf("search priority %q = %v, %v; want %d rows", prio, got, err, want)
 		}
+	}
+}
+
+func TestOverdueSummarySplitsByPriority(t *testing.T) {
+	repo, clock := newWorkflowRepo(t)
+	for i, p := range []int{models.PriorityNormal, models.PriorityLow, models.PriorityLow} {
+		wf := newWorkflow("ext-o-" + string(rune('0'+i)))
+		wf.Priority = p
+		wf.NextActivation = sql.NullTime{Time: clock.Now().Add(-time.Minute), Valid: true}
+		if _, err := repo.Save(wf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, _, err := repo.GetOverdueSummary(models.PriorityNormal); err != nil || n != 1 {
+		t.Errorf("normal overdue = %d, %v; want 1", n, err)
+	}
+	if n, _, err := repo.GetOverdueSummary(models.PriorityLow); err != nil || n != 2 {
+		t.Errorf("low waiting = %d, %v; want 2", n, err)
 	}
 }

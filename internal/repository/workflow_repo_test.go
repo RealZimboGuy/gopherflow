@@ -430,7 +430,7 @@ func TestGetOverdueSummary(t *testing.T) {
 	repo, clock := newWorkflowRepo(t)
 	now := clock.Now()
 
-	count, oldest, err := repo.GetOverdueSummary()
+	count, oldest, err := repo.GetOverdueSummary(models.PriorityNormal)
 	if err != nil {
 		t.Fatalf("GetOverdueSummary (empty): %v", err)
 	}
@@ -456,7 +456,7 @@ func TestGetOverdueSummary(t *testing.T) {
 	seed("new-future", "NEW", "default", now.Add(time.Hour), sql.NullString{})
 	seed("new-claimed", "NEW", "default", now.Add(-time.Hour), sql.NullString{String: "3", Valid: true})
 
-	count, oldest, err = repo.GetOverdueSummary()
+	count, oldest, err = repo.GetOverdueSummary(models.PriorityNormal)
 	if err != nil {
 		t.Fatalf("GetOverdueSummary: %v", err)
 	}
@@ -480,7 +480,7 @@ func TestGetOverdueSummaryCapsCount(t *testing.T) {
 			t.Fatalf("Save: %v", err)
 		}
 	}
-	count, oldest, err := repo.overdueSummary(2)
+	count, oldest, err := repo.overdueSummary(models.PriorityNormal, 2)
 	if err != nil {
 		t.Fatalf("overdueSummary: %v", err)
 	}
@@ -490,7 +490,7 @@ func TestGetOverdueSummaryCapsCount(t *testing.T) {
 	if !oldest.Valid || !oldest.Time.Equal(now.Add(-4*time.Minute)) {
 		t.Errorf("oldest = %v, want %v", oldest, now.Add(-4*time.Minute))
 	}
-	if count, _, err = repo.overdueSummary(10); err != nil || count != 4 {
+	if count, _, err = repo.overdueSummary(models.PriorityNormal, 10); err != nil || count != 4 {
 		t.Errorf("uncapped count = %d, err %v; want 4", count, err)
 	}
 	if overdueCountCap != 10000 {

@@ -90,7 +90,7 @@ func TestSearchFormHasArchivedCheckbox(t *testing.T) {
 			t.Errorf("search page missing %q", want)
 		}
 	}
-	if !strings.Contains(body, `hx-include="#q,#status,#state,#workflowType,#executorGroup,#archived,#limit,#offset"`) {
+	if !strings.Contains(body, `hx-include="#q,#status,#state,#workflowType,#executorGroup,#priority,#archived,#limit,#offset"`) {
 		t.Errorf("filters must include #archived")
 	}
 	if strings.Contains(body, "#executorGroup,#limit") {

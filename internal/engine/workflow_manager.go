@@ -96,9 +96,16 @@ func (wm *WorkflowManager) ExecutingByExecutors(executorIDs []int64, limit int) 
 	return wm.WorkflowRepo.FindExecutingByExecutors(executorIDs, limit)
 }
 
-// OverdueSummary returns how many workflows are past their activation time and the oldest such time.
+// OverdueSummary returns how many normal-priority workflows are past their activation time and the oldest
+// such time. A low-priority backlog is expected to wait and is reported by LowWaitingSummary instead.
 func (wm *WorkflowManager) OverdueSummary() (int, sql.NullTime, error) {
-	return wm.WorkflowRepo.GetOverdueSummary()
+	return wm.WorkflowRepo.GetOverdueSummary(models.PriorityNormal)
+}
+
+// LowWaitingSummary returns how many low-priority workflows are due but not yet picked up, and the oldest
+// activation time among them.
+func (wm *WorkflowManager) LowWaitingSummary() (int, sql.NullTime, error) {
+	return wm.WorkflowRepo.GetOverdueSummary(models.PriorityLow)
 }
 
 // SearchWorkflows delegates to the repository to search based on request filters.

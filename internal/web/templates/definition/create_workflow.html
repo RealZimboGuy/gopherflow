@@ -33,6 +33,13 @@
                         <p class="text-xs text-gray-500 mt-1">Validated on the server to be an existing executor group.</p>
                     </div>
                     <div>
+                        <label for="priority" class="block text-sm font-medium text-gray-700">Priority</label>
+                        <select id="priority" class="mt-1 block w-full border rounded px-3 py-2">
+                            <option value="normal" selected>Normal</option>
+                            <option value="low">Low (backlog: uses at most a share of the workers)</option>
+                        </select>
+                    </div>
+                    <div>
                         <label for="businessKey" class="block text-sm font-medium text-gray-700">Business Key<span class="text-red-500">*</span></label>
                         <input id="businessKey" type="text" class="mt-1 block w-full border rounded px-3 py-2" required />
                     </div>
@@ -96,6 +103,8 @@
     }
     const payload = { externalId, executorGroup, workflowType, businessKey };
     if (stateVarsObj) payload.stateVars = stateVarsObj;
+    const priority = document.getElementById('priority').value;
+    if (priority && priority !== 'normal') payload.priority = priority;
     if (nextActivation) {
       // Convert to ISO string expected by server's time parsing (RFC3339)
       const dt = new Date(nextActivation);

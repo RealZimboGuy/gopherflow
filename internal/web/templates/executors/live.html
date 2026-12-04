@@ -34,6 +34,9 @@
             <span><span class="text-3xl font-bold text-slate-800">{{ .Repairs15 }}</span> <span class="text-slate-500">repairs</span></span>
         </div>
         <div class="text-sm text-slate-500 mt-1">{{ .OverdueText }} workflows overdue{{ if .OverdueOldest }} · oldest {{ .OverdueOldest }}{{ end }}</div>
+        {{- if .LowWaitingCount }}
+        <div class="text-sm text-slate-500" data-low-waiting>{{ .LowWaitingText }} low-priority workflows waiting{{ if .LowWaitingOldest }} · oldest {{ .LowWaitingOldest }}{{ end }}</div>
+        {{- end }}
     </div>
 </div>
 

@@ -42,7 +42,7 @@ type WorkflowRepo interface {
 	FindByExternalId(id string) (*domain.Workflow, error)
 	SaveWorkflowVariablesAndTouch(id int64, vars string) error
 	FindExecutingByExecutors(executorIDs []int64, limit int) (*[]domain.Workflow, error)
-	GetOverdueSummary() (count int, oldest sql.NullTime, err error)
+	GetOverdueSummary(priority int) (count int, oldest sql.NullTime, err error)
 }
 
 // WorkflowActionRepo defines the interface for workflow action persistence.

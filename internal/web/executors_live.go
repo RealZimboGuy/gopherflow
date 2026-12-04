@@ -103,6 +103,11 @@ func (wc *WebController) executorsLiveHandler(w http.ResponseWriter, r *http.Req
 		http.Error(w, "Failed to load overdue summary", http.StatusInternalServerError)
 		return
 	}
+	if in.LowWaitingCount, in.LowWaitingOldest, err = wc.manager.LowWaitingSummary(); err != nil {
+		slog.Error("Failed to load low-priority summary", "error", err)
+		http.Error(w, "Failed to load low-priority summary", http.StatusInternalServerError)
+		return
+	}
 
 	funcs := template.FuncMap{
 		"sub":      func(a, b int) int { return a - b },
@@ -128,8 +133,11 @@ type executorsLiveInput struct {
 	Stats         []domain.ExecutorStat // since statsWindowStart(Now), any executor
 	Executing     []domain.Workflow     // EXECUTING on live executors, longest in step first
 	RunTotals     map[int64]int64       // retained runs, newest stopped executors
-	OverdueCount  int                   // capped at overdueDisplayCap+1
+	OverdueCount  int                   // normal priority only; capped at overdueDisplayCap+1
 	OverdueOldest sql.NullTime
+	// LowWaitingCount and LowWaitingOldest describe due low-priority work, which is expected to wait.
+	LowWaitingCount  int
+	LowWaitingOldest sql.NullTime
 }
 
 type executorsLiveVM struct {
@@ -142,6 +150,9 @@ type executorsLiveVM struct {
 	OverdueCount                    int
 	OverdueText                     string // OverdueCount, or "10000+" past the cap
 	OverdueOldest                   string // "" when none, else e.g. "9s"
+	LowWaitingCount                 int
+	LowWaitingText                  string // like OverdueText, for due low-priority work
+	LowWaitingOldest                string
 	Nodes                           []nodeCardVM
 	Stopped                         []stoppedRowVM
 }
@@ -204,6 +215,13 @@ func buildExecutorsLiveVM(in executorsLiveInput) executorsLiveVM {
 	}
 	if in.OverdueOldest.Valid {
 		vm.OverdueOldest = formatDuration(in.Now.Sub(in.OverdueOldest.Time))
+	}
+	vm.LowWaitingCount, vm.LowWaitingText = in.LowWaitingCount, strconv.Itoa(in.LowWaitingCount)
+	if in.LowWaitingCount > overdueDisplayCap {
+		vm.LowWaitingText = strconv.Itoa(overdueDisplayCap) + "+"
+	}
+	if in.LowWaitingOldest.Valid {
+		vm.LowWaitingOldest = formatDuration(in.Now.Sub(in.LowWaitingOldest.Time))
 	}
 
 	var live, stopped []*domain.Executor

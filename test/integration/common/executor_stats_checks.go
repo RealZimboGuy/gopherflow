@@ -210,7 +210,7 @@ func VerifyExecutorStats(t *testing.T, port int, db *sql.DB) {
 	if none, err := workflowRepo.FindExecutingByExecutors([]int64{exec.ID + 1000}, 10); err != nil || len(*none) != 0 {
 		t.Errorf("FindExecutingByExecutors(other) = %v, err %v; want none", none, err)
 	}
-	count, oldest, err := workflowRepo.GetOverdueSummary()
+	count, oldest, err := workflowRepo.GetOverdueSummary(models.PriorityNormal)
 	if err != nil {
 		t.Fatalf("GetOverdueSummary: %v", err)
 	}

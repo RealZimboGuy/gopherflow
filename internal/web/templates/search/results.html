@@ -5,14 +5,14 @@
         <div class="flex items-center gap-2">
             {{- if gt .Offset 0 }}
             <button data-page="prev" class="px-3 py-1 rounded border border-cyan-200 text-slate-700 hover:bg-cyan-600 hover:text-white"
-                    hx-get="/search/results?q={{ .Q }}&status={{ .Status }}&state={{ .State }}&workflowType={{ .WorkflowType }}&executorGroup={{ .ExecutorGroup }}{{ if .Archived }}&archived=1{{ end }}&limit={{ .Limit }}&offset={{ .PrevOffset }}"
+                    hx-get="/search/results?q={{ .Q }}&status={{ .Status }}&state={{ .State }}&workflowType={{ .WorkflowType }}&executorGroup={{ .ExecutorGroup }}{{ if .Priority }}&priority={{ .Priority }}{{ end }}{{ if .Archived }}&archived=1{{ end }}&limit={{ .Limit }}&offset={{ .PrevOffset }}"
                     hx-target="#results">
                 Prev
             </button>
             {{- end }}
             {{- if .HasNext }}
             <button data-page="next" class="px-3 py-1 rounded border border-cyan-200 text-slate-700 hover:bg-cyan-600 hover:text-white"
-                    hx-get="/search/results?q={{ .Q }}&status={{ .Status }}&state={{ .State }}&workflowType={{ .WorkflowType }}&executorGroup={{ .ExecutorGroup }}{{ if .Archived }}&archived=1{{ end }}&limit={{ .Limit }}&offset={{ .NextOffset }}"
+                    hx-get="/search/results?q={{ .Q }}&status={{ .Status }}&state={{ .State }}&workflowType={{ .WorkflowType }}&executorGroup={{ .ExecutorGroup }}{{ if .Priority }}&priority={{ .Priority }}{{ end }}{{ if .Archived }}&archived=1{{ end }}&limit={{ .Limit }}&offset={{ .NextOffset }}"
                     hx-target="#results">
                 Next
             </button>
@@ -40,7 +40,7 @@
             {{- range .Workflows }}
             <tr class="border-b text-gray-800 hover:bg-cyan-600 hover:text-white cursor-pointer"
                 onclick="window.location.href='/details/{{ .ID }}'">
-                <td class="px-4 py-2">{{ .ID }}{{ if .Archived }} <span data-archived-badge class="ml-1 px-2 py-0.5 text-xs rounded bg-amber-100 text-amber-800">Archived</span>{{ end }}</td>
+                <td class="px-4 py-2">{{ .ID }}{{ if .Archived }} <span data-archived-badge class="ml-1 px-2 py-0.5 text-xs rounded bg-amber-100 text-amber-800">Archived</span>{{ end }}{{ if .Low }} <span data-low-badge class="ml-1 px-2 py-0.5 text-xs rounded bg-slate-100 text-slate-700" title="Low priority">Low</span>{{ end }}</td>
                 <td class="px-4 py-2">{{ .ExternalID }}</td>
                 <td class="px-4 py-2">{{ .WorkflowType }}</td>
                 <td class="px-4 py-2">{{ .BusinessKey }}</td>

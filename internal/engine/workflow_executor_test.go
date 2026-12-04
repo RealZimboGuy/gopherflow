@@ -372,7 +372,7 @@ func TestRunWorkflow_RetryLogic(t *testing.T) {
 func (m *MockWorkflowRepo) FindExecutingByExecutors(_ []int64, _ int) (*[]domain.Workflow, error) {
 	return nil, nil
 }
-func (m *MockWorkflowRepo) GetOverdueSummary() (int, sql.NullTime, error) {
+func (m *MockWorkflowRepo) GetOverdueSummary(int) (int, sql.NullTime, error) {
 	return 0, sql.NullTime{}, nil
 }
 

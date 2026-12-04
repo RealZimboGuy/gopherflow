@@ -43,6 +43,7 @@ type searchResultsVM struct {
 	State         string
 	WorkflowType  string
 	ExecutorGroup string
+	Priority      string
 	PrevOffset    int64
 	NextOffset    int64
 	HasNext       bool
@@ -70,6 +71,7 @@ type workflowRow struct {
 	Created        string
 	Modified       string
 	Archived       bool
+	Low            bool
 }
 
 func NewWebController(manager *engine.WorkflowManager, userRepo engine.UserRepo) *WebController {
@@ -163,6 +165,7 @@ func (wc *WebController) inProgressTopHandler(w http.ResponseWriter, r *http.Req
 				Created:        wf.Created.Local().Format("2006-01-02 15:04:05"),
 				Modified:       wf.Modified.Local().Format("2006-01-02 15:04:05"),
 				Archived:       wf.Archived.Valid,
+				Low:            wf.Priority == models.PriorityLow,
 			})
 		}
 	}
@@ -206,6 +209,7 @@ func (wc *WebController) nextExecutionTopHandler(w http.ResponseWriter, r *http.
 				Created:        wf.Created.Local().Format("2006-01-02 15:04:05"),
 				Modified:       wf.Modified.Local().Format("2006-01-02 15:04:05"),
 				Archived:       wf.Archived.Valid,
+				Low:            wf.Priority == models.PriorityLow,
 			})
 		}
 	}
@@ -396,6 +400,7 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		StartedAt        string
 		ParentWorkflowID sql.NullInt64
 		Archived         bool
+		Priority         string
 	}
 	// Format times safely
 	formatTS := func(t time.Time) string { return t.Local().Format("2006-01-02 15:04:05") }
@@ -419,6 +424,7 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		StartedAt:        startedAt,
 		ParentWorkflowID: wf.ParentWorkflowID,
 		Archived:         archived,
+		Priority:         models.PriorityName(wf.Priority),
 	}
 
 	type defVM struct {
@@ -798,6 +804,10 @@ func (wc *WebController) searchResultsHandler(w http.ResponseWriter, r *http.Req
 	state := r.URL.Query().Get("state")
 	wfType := r.URL.Query().Get("workflowType")
 	execGroup := r.URL.Query().Get("executorGroup")
+	priority := r.URL.Query().Get("priority")
+	if _, err := models.ParsePriority(priority); err != nil {
+		priority = "" // the select only offers valid values; ignore anything else
+	}
 	limitStr := r.URL.Query().Get("limit")
 	offsetStr := r.URL.Query().Get("offset")
 	var limit int64 = 50
@@ -830,6 +840,7 @@ func (wc *WebController) searchResultsHandler(w http.ResponseWriter, r *http.Req
 		State:         state,
 		WorkflowType:  wfType,
 		ExecutorGroup: execGroup,
+		Priority:      priority,
 		// One extra row tells us whether another page exists.
 		Limit:  limit + 1,
 		Offset: offset,
@@ -859,6 +870,7 @@ func (wc *WebController) searchResultsHandler(w http.ResponseWriter, r *http.Req
 				Created:        wf.Created.Local().Format("2006-01-02 15:04:05"),
 				Modified:       wf.Modified.Local().Format("2006-01-02 15:04:05"),
 				Archived:       wf.Archived.Valid,
+				Low:            wf.Priority == models.PriorityLow,
 			})
 		}
 	}
@@ -884,6 +896,7 @@ func (wc *WebController) searchResultsHandler(w http.ResponseWriter, r *http.Req
 		State:         state,
 		WorkflowType:  wfType,
 		ExecutorGroup: execGroup,
+		Priority:      priority,
 		PrevOffset:    prevOffset,
 		NextOffset:    nextOffset,
 		HasNext:       hasNext,

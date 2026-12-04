@@ -16,14 +16,15 @@ func TestSearchPageSelectsAreSearchSelects(t *testing.T) {
 	body := w.Body.String()
 
 	tags := selectTag.FindAllString(body, -1)
-	if len(tags) != 4 {
-		t.Fatalf("found %d select elements, want 4", len(tags))
+	if len(tags) != 5 {
+		t.Fatalf("found %d select elements, want 5", len(tags))
 	}
 	wantAttrs := map[string][]string{
 		"status":       {`name="status"`, `hx-get="/search/results"`, `hx-target="#results"`},
 		"workflowType": {`name="workflowType"`, `hx-get="/search/states"`, `hx-target="#state"`, `hx-swap="outerHTML"`},
 		"state":        {`name="state"`, `hx-get="/search/results"`, `disabled`},
 		"limit":        {`name="limit"`, `hx-get="/search/results"`},
+		"priority":     {`name="priority"`, `hx-get="/search/results"`, `hx-target="#results"`},
 	}
 	for id, attrs := range wantAttrs {
 		var tag string
