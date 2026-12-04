@@ -73,6 +73,7 @@ type ArchiveRepo interface {
 	DeleteArchivedBatch(executorGroup string, cutoff time.Time, batchSize int) (int, error)
 	TrimActions(executorGroup string, maxActions int, maxWorkflows int) (int64, error)
 	FindArchivedByID(id int64) (*domain.Workflow, error)
+	FindArchivedByExternalID(externalID string) (*domain.Workflow, error)
 	FindArchivedActions(workflowID int64) (*[]domain.WorkflowAction, error)
 	FindArchivedChildren(parentID int64) (*[]domain.Workflow, error)
 	LowestLiveID(workflowType, externalID string) (int64, bool, error)

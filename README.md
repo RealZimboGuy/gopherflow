@@ -402,7 +402,7 @@ GopherFlow provides a REST API for programmatic interaction with workflows. A Po
 1. **Get Workflow Definitions** - `GET /api/definitions`
 2. **Create Workflow** - `POST /api/workflows`
 3. **Get Workflow Details** - `GET /api/workflows/{id}`
-4. **Get Workflow by External ID** - `GET /api/workflowByExternalId/{externalId}`
+4. **Get Workflow by External ID** - `GET /api/workflowByExternalId/{externalId}` - falls back to the archive, like the by-ID request
 5. **Search Workflows** - `POST /api/workflows/search` - add `"archived": true` to search the archive
 6. **Create and Wait** - `POST /api/createAndWait` - Create a workflow and wait for it to reach specific states
 7. **Update State and Wait** - `POST /api/workflows/{id}/stateAndWait` - Update a workflow's state and wait for it to reach specific states (`{id}` may be the numeric ID or the external ID)
@@ -685,6 +685,21 @@ if errors.As(err, &invalid) {
 Call it any time after `gopherflow.Setup`; the workflow runs once `app.Run` is
 running.
 
+### Reading a workflow from Go
+
+`app.GetWorkflow(ctx, id)` and `app.GetWorkflowByExternalID(ctx, externalID)`
+return what `GET /api/workflows/{id}` returns: status, current state, state
+variables (as a map) and timestamps. An archived workflow is still found, with
+`Archived` set; by external id, a live workflow wins over an archived one.
+
+```go
+wf, err := app.GetWorkflowByExternalID(ctx, "order-1234")
+if errors.Is(err, gopherflow.ErrWorkflowNotFound) {
+	// no such workflow
+}
+fmt.Println(wf.Status, wf.State, wf.StateVars["customer"])
+```
+
 ### Signals
 
 A signal hands a waiting workflow some data, and optionally a new state,
@@ -693,6 +708,7 @@ from outside: an approval, a webhook, a payment confirmation. Send one with
 external id) or from Go:
 
 ```go
+// or app.SignalByExternalID(ctx, "order-1234", ...)
 signalID, err := app.Signal(ctx, workflowID, models.SignalRequest{
 	Name:    "approve",
 	Payload: map[string]string{"approved": "yes", "approver": "dana"},

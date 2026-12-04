@@ -341,3 +341,20 @@ func TestRestoreCommittedButReloadFailsStill200(t *testing.T) {
 		t.Errorf("body %s err %v, want id 5 archived false", w.Body.String(), err)
 	}
 }
+
+// GET /api/workflowByExternalId falls back to the archive, as the by-id endpoint does.
+func TestGetByExternalIDFallsBackToArchive(t *testing.T) {
+	rc := newRealController(t)
+	id := rc.seedArchivedWorkflow(t, "ext-archived")
+	req := httptest.NewRequest(http.MethodGet, "/api/workflowByExternalId/ext-archived", nil)
+	req.SetPathValue("externalId", "ext-archived")
+	rr := httptest.NewRecorder()
+	rc.Ctrl.handleGetWorkflowByExternalId(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rr.Code, rr.Body.String())
+	}
+	var got models.WorkflowApiResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil || got.ID != id || !got.Archived {
+		t.Fatalf("body = %s, want archived workflow %d", rr.Body.String(), id)
+	}
+}

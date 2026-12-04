@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,12 +52,8 @@ func (c *WorkflowsController) handleGetWorkflowById(w http.ResponseWriter, r *ht
 	}
 
 	id64 := int64(id)
-	result, err := c.WorkflowManager.WorkflowRepo.FindByID(id64)
-	if errors.Is(err, sql.ErrNoRows) && c.WorkflowManager.ArchiveRepo != nil {
-		// not live: fall back to the archive
-		result, err = c.WorkflowManager.ArchiveRepo.FindArchivedByID(id64)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
+	apiResult, err := c.WorkflowManager.GetWorkflow(id64)
+	if errors.Is(err, engine.ErrWorkflowNotFound) {
 		http.Error(w, "workflow not found", http.StatusNotFound)
 		return
 	}
@@ -67,11 +62,6 @@ func (c *WorkflowsController) handleGetWorkflowById(w http.ResponseWriter, r *ht
 		http.Error(w, "failed to load workflow", http.StatusInternalServerError)
 		return
 	}
-	if result == nil {
-		http.Error(w, "workflow not found", http.StatusNotFound)
-		return
-	}
-	apiResult := mapWorkflowToApiWorkflow(result, id64)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(apiResult)
@@ -89,12 +79,16 @@ func (c *WorkflowsController) handleGetWorkflowByExternalId(w http.ResponseWrite
 		return
 	}
 
-	result, err := c.WorkflowRepo.FindByExternalId(externalId)
-	if err != nil || result == nil {
+	apiResult, err := c.WorkflowManager.GetWorkflowByExternalID(externalId)
+	if errors.Is(err, engine.ErrWorkflowNotFound) {
 		http.Error(w, "workflow not found", http.StatusNotFound)
 		return
 	}
-	apiResult := mapWorkflowToApiWorkflow(result, result.ID)
+	if err != nil {
+		slog.Error("Failed to load workflow", "externalId", externalId, "error", err)
+		http.Error(w, "failed to load workflow", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(apiResult)
@@ -216,51 +210,8 @@ func (c *WorkflowsController) handleCreateAndWaitWorkflow(w http.ResponseWriter,
 	}
 }
 
-func mapWorkflowToApiWorkflow(result *domain.Workflow, id int64) models.WorkflowApiResponse {
-	stateVars := make(map[string]string)
-	if result.StateVars.Valid && len(result.StateVars.String) > 0 {
-		if err := json.Unmarshal([]byte(result.StateVars.String), &stateVars); err != nil {
-			slog.Warn("Failed to parse state vars", "id", id, "error", err)
-		}
-	}
-	apiResult := models.WorkflowApiResponse{
-		ID:             result.ID,
-		Status:         result.Status,
-		ExecutionCount: result.ExecutionCount,
-		RetryCount:     result.RetryCount,
-		Created:        result.Created,
-		Modified:       result.Modified,
-		NextActivation: func() time.Time {
-			if result.NextActivation.Valid {
-				return result.NextActivation.Time
-			}
-			return time.Time{}
-		}(),
-		Started: func() time.Time {
-			if result.Started.Valid {
-				return result.Started.Time
-			}
-			return time.Time{}
-		}(),
-		ExecutorID: func() string {
-			if result.ExecutorID.Valid {
-				return result.ExecutorID.String
-			}
-			return ""
-		}(),
-		ExecutorGroup: result.ExecutorGroup,
-		WorkflowType:  result.WorkflowType,
-		ExternalID:    result.ExternalID,
-		BusinessKey:   result.BusinessKey,
-		State:         result.State,
-		StateVars:     stateVars,
-	}
-	if result.Archived.Valid {
-		apiResult.Archived = true
-		at := result.Archived.Time
-		apiResult.ArchivedAt = &at
-	}
-	return apiResult
+func mapWorkflowToApiWorkflow(result *domain.Workflow, _ int64) models.WorkflowApiResponse {
+	return engine.WorkflowResponse(result)
 }
 
 func (c *WorkflowsController) handleSearchWorkflows(w http.ResponseWriter, r *http.Request) {

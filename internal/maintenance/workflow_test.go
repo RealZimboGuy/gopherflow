@@ -2,6 +2,7 @@ package maintenance
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"reflect"
 	"strings"
@@ -50,6 +51,9 @@ type fakeArchive struct {
 }
 
 // ReleaseAtRestExternalID frees nothing: in these tests no instance at rest holds the id.
+func (f *fakeArchive) FindArchivedByExternalID(string) (*domain.Workflow, error) {
+	return nil, sql.ErrNoRows
+}
 func (f *fakeArchive) ReleaseAtRestExternalID(string, string) (int64, error) { return 0, nil }
 
 func next(res *[]int) int {

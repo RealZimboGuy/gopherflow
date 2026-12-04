@@ -309,6 +309,17 @@ func (r *ArchiveRepository) FindArchivedByID(id int64) (*domain.Workflow, error)
 	return &wf, nil
 }
 
+// FindArchivedByExternalID returns the most recently created archived workflow with this external id;
+// sql.ErrNoRows when there is none. Unlike live workflows, archived ones may share an external id.
+func (r *ArchiveRepository) FindArchivedByExternalID(externalID string) (*domain.Workflow, error) {
+	wf, err := scanArchivedWorkflow(r.db.QueryRow(
+		`SELECT `+archivedWorkflowCols+` FROM workflow_archive WHERE external_id = `+placeholder(1)+` ORDER BY id DESC LIMIT 1`, externalID))
+	if err != nil {
+		return nil, err
+	}
+	return &wf, nil
+}
+
 // FindArchivedActions returns the archived actions of a workflow, newest first (as the live query does).
 func (r *ArchiveRepository) FindArchivedActions(workflowID int64) (*[]domain.WorkflowAction, error) {
 	rows, err := r.db.Query(`SELECT id, workflow_id, executor_id, execution_count, retry_count, type, name, text, date_time

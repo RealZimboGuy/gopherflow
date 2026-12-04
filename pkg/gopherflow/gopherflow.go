@@ -249,6 +249,25 @@ func (a *App) Signal(ctx context.Context, workflowID int64, req models.SignalReq
 	return a.Manager.SendSignal(ctx, workflowID, req)
 }
 
+// SignalByExternalID is Signal for the live workflow with this external id. It returns ErrWorkflowNotFound
+// when no live workflow has it (an archived workflow has ended and cannot be signalled).
+func (a *App) SignalByExternalID(ctx context.Context, externalID string, req models.SignalRequest) (int64, error) {
+	return a.Manager.SendSignalByExternalID(ctx, externalID, req)
+}
+
+// GetWorkflow returns a workflow by id: its status, state, state variables and timestamps, in the form
+// GET /api/workflows/{id} returns. A workflow that has been archived is still found, with Archived set. It
+// returns ErrWorkflowNotFound when there is no such workflow.
+func (a *App) GetWorkflow(ctx context.Context, id int64) (*models.WorkflowApiResponse, error) {
+	return a.Manager.GetWorkflow(id)
+}
+
+// GetWorkflowByExternalID returns the workflow with this external id, like GetWorkflow. When no live
+// workflow has it, the most recently created archived one is returned.
+func (a *App) GetWorkflowByExternalID(ctx context.Context, externalID string) (*models.WorkflowApiResponse, error) {
+	return a.Manager.GetWorkflowByExternalID(externalID)
+}
+
 // Shutdown closes the database connection and resets the default HTTP mux. It
 // is called automatically when the context passed to Run is cancelled.
 func (a *App) Shutdown() {
