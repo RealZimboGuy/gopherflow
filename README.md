@@ -50,6 +50,7 @@ Choose **Temporal** if you need signals and queries, workers in several language
 - each function is idempotent and can be retried
 - Persistent storage (Postgres, SQLite, Mysql supported) with action history
 - Concurrent execution with executor registration, heartbeats, and stuck-workflow repair
+- Low-priority backlogs: work through thousands of workflows on a capped share of the workers without slowing online work
 - Web console (dashboard, search, definitions with diagrams, live executor load and throughput graphs, details)
 - Built-in maintenance workflow that archives old finished workflows, deletes old archived ones and trims long action histories; archived workflows stay searchable and can be restored
 - Mermaid-like flow visualization generated from workflow definitions
@@ -413,10 +414,10 @@ GopherFlow provides a REST API for programmatic interaction with workflows. A Po
 ### Available Endpoints:
 
 1. **Get Workflow Definitions** - `GET /api/definitions`
-2. **Create Workflow** - `POST /api/workflows`
+2. **Create Workflow** - `POST /api/workflows` - add `"priority": "low"` for backlog work (see [Low-priority work](#low-priority-work))
 3. **Get Workflow Details** - `GET /api/workflows/{id}`
 4. **Get Workflow by External ID** - `GET /api/workflowByExternalId/{externalId}` - falls back to the archive, like the by-ID request
-5. **Search Workflows** - `POST /api/workflows/search` - add `"archived": true` to search the archive
+5. **Search Workflows** - `POST /api/workflows/search` - add `"archived": true` to search the archive, `"priority": "low"` or `"normal"` to filter by priority
 6. **Create and Wait** - `POST /api/createAndWait` - Create a workflow and wait for it to reach specific states
 7. **Update State and Wait** - `POST /api/workflows/{id}/stateAndWait` - Update a workflow's state and wait for it to reach specific states (`{id}` may be the numeric ID or the external ID)
 8. **Get Executors** - `GET /api/executors` - The 20 most recently active nodes with their group, worker count, queue capacity, version and the busy workers and queue depth from their last heartbeat
@@ -729,10 +730,11 @@ id, err := app.StartWorkflow(ctx, models.CreateWorkflowRequest{
 	BusinessKey:   "order-1234",
 	StateVars:     map[string]string{"customer": "42"},
 	// Optional: NextActivation (a time) or NextActivationOffset ("2 hours", "1 day").
+	// Optional: Priority "low" for backlog work (see "Low-priority work").
 })
 var invalid *gopherflow.InvalidCreateError
 if errors.As(err, &invalid) {
-	// a missing field, an unknown workflow type or an unreadable offset
+	// a missing field, an unknown workflow type, an unreadable offset or an unknown priority
 }
 ```
 

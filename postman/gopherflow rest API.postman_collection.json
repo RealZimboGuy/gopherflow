@@ -182,6 +182,45 @@
       ]
     },
     {
+      "name": "workflow create low priority",
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "b5f0e8c4-daa6-465c-bded-50ca22b798b2",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"externalId\": \"{{$guid}}\",\n    \"executorGroup\": \"default\",\n    \"workflowType\": \"GetIpWorkflow\",\n    \"businessKey\": \"backlog-123\",\n    \"priority\": \"low\"\n  }",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "http://localhost:8080/api/workflows",
+          "protocol": "http",
+          "host": [
+            "localhost"
+          ],
+          "port": "8080",
+          "path": [
+            "api",
+            "workflows"
+          ]
+        },
+        "description": "Creates a low-priority (backlog) workflow. \"priority\" is \"normal\" (the default) or \"low\"; anything else answers 400. Each node lets low-priority work hold at most GFLOW_ENGINE_LOW_PRIORITY_MAX_PERCENT of its workers (default 50)."
+      },
+      "response": []
+    },
+    {
       "name": "workflow get details",
       "request": {
         "auth": {
@@ -389,7 +428,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"id\": 0,\n  \"externalId\": \"20c001f8-63a0-416c-8d2f-fe169e41e008\",\n  \"executorGroup\": \"\",\n  \"workflowType\": \"\",\n  \"businessKey\": \"\",\n  \"state\": \"\",\n  \"status\": \"\",\n  \"limit\": 0,\n  \"offset\": 0\n}\n",
+          "raw": "{\n  \"id\": 0,\n  \"externalId\": \"20c001f8-63a0-416c-8d2f-fe169e41e008\",\n  \"executorGroup\": \"\",\n  \"workflowType\": \"\",\n  \"businessKey\": \"\",\n  \"state\": \"\",\n  \"status\": \"\",\n  \"priority\": \"\",\n  \"limit\": 0,\n  \"offset\": 0\n}\n",
           "options": {
             "raw": {
               "language": "json"
@@ -408,7 +447,8 @@
             "workflows",
             "search"
           ]
-        }
+        },
+        "description": "Filters combine with AND. \"priority\" is \"normal\", \"low\" or empty for both; \"archived\": true searches the archive."
       },
       "response": [
         {
@@ -424,7 +464,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"id\": 0,\n  \"externalId\": \"20c001f8-63a0-416c-8d2f-fe169e41e008\",\n  \"executorGroup\": \"\",\n  \"workflowType\": \"\",\n  \"businessKey\": \"\",\n  \"state\": \"\",\n  \"status\": \"\",\n  \"limit\": 0,\n  \"offset\": 0\n}\n",
+              "raw": "{\n  \"id\": 0,\n  \"externalId\": \"20c001f8-63a0-416c-8d2f-fe169e41e008\",\n  \"executorGroup\": \"\",\n  \"workflowType\": \"\",\n  \"businessKey\": \"\",\n  \"state\": \"\",\n  \"status\": \"\",\n  \"priority\": \"\",\n  \"limit\": 0,\n  \"offset\": 0\n}\n",
               "options": {
                 "raw": {
                   "language": "json"
