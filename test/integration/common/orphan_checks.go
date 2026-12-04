@@ -42,9 +42,8 @@ func RunOrphanReleaseCheck(t *testing.T, db *sql.DB, baseURL string) {
 	waitFor(t, 30*time.Second, "the stranded workflow to be released", func() bool {
 		return m.count(`SELECT count(*) FROM workflow_actions WHERE workflow_id = ? AND type = 'REPAIRED'`, id) == 1
 	})
-	m.waitStatus(id, "FINISHED")
-
-	if n := m.count(`SELECT count(*) FROM workflow WHERE id = ? AND executor_id IS NULL AND state = 'Finish'`, id); n != 1 {
-		t.Errorf("the released workflow did not run to its end state with no executor")
-	}
+	// FINISHED is written a few writes before the executor id is cleared, so wait for both.
+	waitFor(t, 30*time.Second, "the released workflow to reach its end state with no executor", func() bool {
+		return m.count(`SELECT count(*) FROM workflow WHERE id = ? AND status = 'FINISHED' AND executor_id IS NULL AND state = 'Finish'`, id) == 1
+	})
 }
