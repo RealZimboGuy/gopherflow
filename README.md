@@ -179,7 +179,7 @@ does not know the type.
 ### Search
 
 Search filters by ID, external ID or business key, status, workflow type,
-state and executor group. The State filter lists the states of the selected
+state, executor group and priority. The State filter lists the states of the selected
 workflow type, so it is enabled once a type is chosen. The Status, Workflow
 type, State and limit filters are type-to-search dropdowns.
 
@@ -372,6 +372,14 @@ A node skips workflows whose type it has not registered and leaves them for a
 node that has, so nodes running different versions can share a database during
 a rolling deploy.
 
+**Upgrading to 1.15.** Migration `000009` adds a `priority` column to the
+`workflow` and `workflow_archive` tables, and an index on `workflow (executor_group,
+priority, next_activation)`. Existing rows become normal priority. On a large
+Postgres or MySQL table the index build can take a while, so run the upgrade in
+a quiet window, and upgrade every node together. One behaviour changes: a child
+workflow now takes its parent's executor group, not the group of the node that
+ran the parent. With one group per node these were always the same.
+
 **Upgrading to 1.14.** There is no migration. Two behaviours change: a signal
 to a `FINISHED` or `FAILED` workflow now reopens it instead of answering `409`
 (only `ERROR` still does; see "Signalling a workflow that has ended"); and a
@@ -480,6 +488,47 @@ probably do not want a workflow engine at all — you want hand-written code and
 a queue. GopherFlow is for workflows whose rate is set by the APIs and humans
 they wait on, where what you actually want is persistence, retry and a console
 to see what happened.
+
+### Low-priority work
+
+To push a backlog through without slowing online work (a bulk re-run,
+a migration, a few thousand catch-up jobs), create it as low priority:
+
+```json
+POST /api/workflows
+{ "externalId": "rerun-42", "executorGroup": "default", "workflowType": "BillingWorkflow",
+  "businessKey": "acct-42", "priority": "low" }
+```
+
+From Go, set `Priority: "low"` on `models.CreateWorkflowRequest` and call
+`app.StartWorkflow`. The console's create form has a Priority choice too.
+Priority is `"normal"` (the default) or `"low"`; anything else is a `400`.
+
+Each node claims normal work first. Low-priority work gets only the queue space
+left over, and may hold at most `GFLOW_ENGINE_LOW_PRIORITY_MAX_PERCENT` of the
+node's workers, counting both queued and running workflows:
+
+| `GFLOW_ENGINE_LOW_PRIORITY_MAX_PERCENT` | With 4 workers |
+| --- | --- |
+| `50` (default) | at most 2 low-priority workflows at a time; normal work always has the other 2, and all 4 when there is no backlog |
+| `1` to `99` | the share, rounded down, but at least 1 |
+| `0` | low-priority work is paused and stays where it is |
+| `100` | no cap: low-priority work just goes after normal work |
+
+So a backlog whose states are slow, or stuck waiting on a downstream system, can
+never take more than its share of the workers. Priority is fixed for a
+workflow's life: children inherit it, and a signal, retry or restore keeps it.
+The Executors page lists due low-priority work on its own line ("N low-priority
+workflows waiting"), so a backlog does not show as overdue. Search can filter by
+priority, and low-priority rows carry a "Low" badge.
+
+Know the limits. The cap is on concurrency, not rate: two low-priority workers
+still call a downstream system as fast as their states finish. It is per node,
+so `50` on three 4-worker nodes allows 6. And the backlog shares the node's CPU,
+memory and database connections. A backlog heavy enough to strain those belongs
+on its own nodes: run a second deployment with a different
+`GFLOW_ENGINE_EXECUTOR_GROUP` (registering the same workflow types) and create
+the backlog in that group.
 
 ## Building your own Workflow and running it
 
@@ -838,6 +887,9 @@ func (w *MyParentWorkflow) SpawnChildren(ctx context.Context) (*models.NextState
     }, nil
 }
 ```
+
+A child is created in its parent's executor group and with its parent's
+priority.
 
 ### Example: Waiting for Children
 
