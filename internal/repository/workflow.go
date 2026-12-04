@@ -44,7 +44,14 @@ type DefinitionStateRow struct {
 
 const ALL_COLUMNS = ` id, status, execution_count, retry_count, created, modified,
 		       next_activation, started, executor_id, executor_group,
-		       workflow_type, external_id, business_key, state, state_vars, parent_workflow_id `
+		       workflow_type, external_id, business_key, state, state_vars, parent_workflow_id, priority `
+
+// workflowDest returns scan destinations for ALL_COLUMNS, in order.
+func workflowDest(wf *domain.Workflow) []interface{} {
+	return []interface{}{&wf.ID, &wf.Status, &wf.ExecutionCount, &wf.RetryCount, &wf.Created, &wf.Modified,
+		&wf.NextActivation, &wf.Started, &wf.ExecutorID, &wf.ExecutorGroup, &wf.WorkflowType, &wf.ExternalID,
+		&wf.BusinessKey, &wf.State, &wf.StateVars, &wf.ParentWorkflowID, &wf.Priority}
+}
 
 func NewWorkflowRepository(db *sql.DB, clock core.Clock) *WorkflowRepository {
 	return &WorkflowRepository{db: db, clock: clock}
@@ -89,24 +96,7 @@ func (r *WorkflowRepository) GetChildrenByParentID(parentID int64, onlyActive bo
 	var workflows []domain.Workflow
 	for rows.Next() {
 		var wf domain.Workflow
-		err := rows.Scan(
-			&wf.ID,
-			&wf.Status,
-			&wf.ExecutionCount,
-			&wf.RetryCount,
-			&wf.Created,
-			&wf.Modified,
-			&wf.NextActivation,
-			&wf.Started,
-			&wf.ExecutorID,
-			&wf.ExecutorGroup,
-			&wf.WorkflowType,
-			&wf.ExternalID,
-			&wf.BusinessKey,
-			&wf.State,
-			&wf.StateVars,
-			&wf.ParentWorkflowID,
-		)
+		err := rows.Scan(workflowDest(&wf)...)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan child workflow: %w", err)
 		}
@@ -123,24 +113,7 @@ func (r *WorkflowRepository) FindByID(id int64) (*domain.Workflow, error) {
 	`
 
 	var wf domain.Workflow
-	err := r.db.QueryRow(query, id).Scan(
-		&wf.ID,
-		&wf.Status,
-		&wf.ExecutionCount,
-		&wf.RetryCount,
-		&wf.Created,
-		&wf.Modified,
-		&wf.NextActivation,
-		&wf.Started,
-		&wf.ExecutorID,
-		&wf.ExecutorGroup,
-		&wf.WorkflowType,
-		&wf.ExternalID,
-		&wf.BusinessKey,
-		&wf.State,
-		&wf.StateVars,
-		&wf.ParentWorkflowID,
-	)
+	err := r.db.QueryRow(query, id).Scan(workflowDest(&wf)...)
 
 	if err != nil {
 		return nil, err
@@ -151,7 +124,7 @@ func (r *WorkflowRepository) FindByID(id int64) (*domain.Workflow, error) {
 func (r *WorkflowRepository) Save(wf *domain.Workflow) (int64, error) {
 	// Build dialect-aware placeholders
 	vals := []interface{}{wf.Status, wf.ExecutionCount, wf.RetryCount, formatDateInDatabase(wf.Created), formatDateInDatabase(wf.Modified), formatDateInDatabaseNull(wf.NextActivation), formatDateInDatabaseNull(wf.Started), wf.ExecutorID, wf.ExecutorGroup, wf.WorkflowType, wf.ExternalID, wf.BusinessKey, wf.State,
-		wf.StateVars, wf.ParentWorkflowID}
+		wf.StateVars, wf.ParentWorkflowID, wf.Priority}
 	pps := make([]string, 0, len(vals))
 	for i := range vals {
 		pps = append(pps, placeholder(i+1))
@@ -160,7 +133,7 @@ func (r *WorkflowRepository) Save(wf *domain.Workflow) (int64, error) {
 		status, execution_count, retry_count, created, modified,
 		next_activation, started, executor_id, executor_group,
 		workflow_type, external_id, business_key, state, state_vars,
-		parent_workflow_id
+		parent_workflow_id, priority
 	) VALUES (` + strings.Join(pps, ", ") + `)`
 	var err error
 	if supportsReturning() {
@@ -234,24 +207,7 @@ func (r *WorkflowRepository) FindPendingWorkflows(size int, executorGroup string
 	var workflows []domain.Workflow
 	for rows.Next() {
 		var wf domain.Workflow
-		err := rows.Scan(
-			&wf.ID,
-			&wf.Status,
-			&wf.ExecutionCount,
-			&wf.RetryCount,
-			&wf.Created,
-			&wf.Modified,
-			&wf.NextActivation,
-			&wf.Started,
-			&wf.ExecutorID,
-			&wf.ExecutorGroup,
-			&wf.WorkflowType,
-			&wf.ExternalID,
-			&wf.BusinessKey,
-			&wf.State,
-			&wf.StateVars,
-			&wf.ParentWorkflowID,
-		)
+		err := rows.Scan(workflowDest(&wf)...)
 		if err != nil {
 			return nil, err
 		}
@@ -455,24 +411,7 @@ func (r *WorkflowRepository) FindByExternalId(id string) (*domain.Workflow, erro
 		FROM workflow WHERE external_id = ` + placeholder(1) + `
 	`
 	var wf domain.Workflow
-	err := r.db.QueryRow(query, id).Scan(
-		&wf.ID,
-		&wf.Status,
-		&wf.ExecutionCount,
-		&wf.RetryCount,
-		&wf.Created,
-		&wf.Modified,
-		&wf.NextActivation,
-		&wf.Started,
-		&wf.ExecutorID,
-		&wf.ExecutorGroup,
-		&wf.WorkflowType,
-		&wf.ExternalID,
-		&wf.BusinessKey,
-		&wf.State,
-		&wf.StateVars,
-		&wf.ParentWorkflowID,
-	)
+	err := r.db.QueryRow(query, id).Scan(workflowDest(&wf)...)
 	if err != nil {
 		return nil, err
 	}
@@ -560,24 +499,7 @@ func (r *WorkflowRepository) FindStuckWorkflows(minutesRepair string, executorGr
 	var workflows []domain.Workflow
 	for rows.Next() {
 		var wf domain.Workflow
-		err := rows.Scan(
-			&wf.ID,
-			&wf.Status,
-			&wf.ExecutionCount,
-			&wf.RetryCount,
-			&wf.Created,
-			&wf.Modified,
-			&wf.NextActivation,
-			&wf.Started,
-			&wf.ExecutorID,
-			&wf.ExecutorGroup,
-			&wf.WorkflowType,
-			&wf.ExternalID,
-			&wf.BusinessKey,
-			&wf.State,
-			&wf.StateVars,
-			&wf.ParentWorkflowID,
-		)
+		err := rows.Scan(workflowDest(&wf)...)
 		if err != nil {
 			return nil, err
 		}
@@ -627,9 +549,7 @@ func (r *WorkflowRepository) FindHeldByExecutor(executorID int64, cutoff time.Ti
 	var workflows []domain.Workflow
 	for rows.Next() {
 		var wf domain.Workflow
-		if err := rows.Scan(&wf.ID, &wf.Status, &wf.ExecutionCount, &wf.RetryCount, &wf.Created, &wf.Modified,
-			&wf.NextActivation, &wf.Started, &wf.ExecutorID, &wf.ExecutorGroup, &wf.WorkflowType, &wf.ExternalID,
-			&wf.BusinessKey, &wf.State, &wf.StateVars, &wf.ParentWorkflowID); err != nil {
+		if err := rows.Scan(workflowDest(&wf)...); err != nil {
 			return nil, err
 		}
 		workflows = append(workflows, wf)
@@ -681,24 +601,7 @@ func (r *WorkflowRepository) SearchWorkflows(req models.SearchWorkflowRequest) (
 	var workflows []domain.Workflow
 	for rows.Next() {
 		var wf domain.Workflow
-		dest := []interface{}{
-			&wf.ID,
-			&wf.Status,
-			&wf.ExecutionCount,
-			&wf.RetryCount,
-			&wf.Created,
-			&wf.Modified,
-			&wf.NextActivation,
-			&wf.Started,
-			&wf.ExecutorID,
-			&wf.ExecutorGroup,
-			&wf.WorkflowType,
-			&wf.ExternalID,
-			&wf.BusinessKey,
-			&wf.State,
-			&wf.StateVars,
-			&wf.ParentWorkflowID,
-		}
+		dest := workflowDest(&wf)
 		if req.Archived {
 			dest = append(dest, &wf.Archived)
 		}
@@ -790,24 +693,7 @@ func (r *WorkflowRepository) GetTopExecuting(limit int) (*[]domain.Workflow, err
 	var workflows []domain.Workflow
 	for rows.Next() {
 		var wf domain.Workflow
-		if err := rows.Scan(
-			&wf.ID,
-			&wf.Status,
-			&wf.ExecutionCount,
-			&wf.RetryCount,
-			&wf.Created,
-			&wf.Modified,
-			&wf.NextActivation,
-			&wf.Started,
-			&wf.ExecutorID,
-			&wf.ExecutorGroup,
-			&wf.WorkflowType,
-			&wf.ExternalID,
-			&wf.BusinessKey,
-			&wf.State,
-			&wf.StateVars,
-			&wf.ParentWorkflowID,
-		); err != nil {
+		if err := rows.Scan(workflowDest(&wf)...); err != nil {
 			return nil, err
 		}
 		workflows = append(workflows, wf)
@@ -832,24 +718,7 @@ func (r *WorkflowRepository) GetNextToExecute(limit int) (*[]domain.Workflow, er
 	var workflows []domain.Workflow
 	for rows.Next() {
 		var wf domain.Workflow
-		if err := rows.Scan(
-			&wf.ID,
-			&wf.Status,
-			&wf.ExecutionCount,
-			&wf.RetryCount,
-			&wf.Created,
-			&wf.Modified,
-			&wf.NextActivation,
-			&wf.Started,
-			&wf.ExecutorID,
-			&wf.ExecutorGroup,
-			&wf.WorkflowType,
-			&wf.ExternalID,
-			&wf.BusinessKey,
-			&wf.State,
-			&wf.StateVars,
-			&wf.ParentWorkflowID,
-		); err != nil {
+		if err := rows.Scan(workflowDest(&wf)...); err != nil {
 			return nil, err
 		}
 		workflows = append(workflows, wf)

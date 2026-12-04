@@ -135,9 +135,7 @@ func scanWorkflowRows(rows *sql.Rows) ([]domain.Workflow, error) {
 	var out []domain.Workflow
 	for rows.Next() {
 		var wf domain.Workflow
-		if err := rows.Scan(&wf.ID, &wf.Status, &wf.ExecutionCount, &wf.RetryCount, &wf.Created, &wf.Modified,
-			&wf.NextActivation, &wf.Started, &wf.ExecutorID, &wf.ExecutorGroup, &wf.WorkflowType, &wf.ExternalID,
-			&wf.BusinessKey, &wf.State, &wf.StateVars, &wf.ParentWorkflowID); err != nil {
+		if err := rows.Scan(workflowDest(&wf)...); err != nil {
 			return nil, err
 		}
 		out = append(out, wf)

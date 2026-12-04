@@ -15,7 +15,7 @@ import (
 var AtRestStatuses = []string{"FINISHED", "FAILED", "ERROR"}
 
 const (
-	workflowCols = `id, status, execution_count, retry_count, created, modified, next_activation, started, executor_id, executor_group, workflow_type, external_id, business_key, state, state_vars, parent_workflow_id`
+	workflowCols = `id, status, execution_count, retry_count, created, modified, next_activation, started, executor_id, executor_group, workflow_type, external_id, business_key, state, state_vars, parent_workflow_id, priority`
 	actionCols   = `id, workflow_id, execution_count, executor_id, retry_count, type, name, text, date_time`
 )
 
@@ -293,9 +293,7 @@ type rowScanner interface {
 
 func scanArchivedWorkflow(s rowScanner) (domain.Workflow, error) {
 	var wf domain.Workflow
-	err := s.Scan(&wf.ID, &wf.Status, &wf.ExecutionCount, &wf.RetryCount, &wf.Created, &wf.Modified,
-		&wf.NextActivation, &wf.Started, &wf.ExecutorID, &wf.ExecutorGroup, &wf.WorkflowType, &wf.ExternalID,
-		&wf.BusinessKey, &wf.State, &wf.StateVars, &wf.ParentWorkflowID, &wf.Archived)
+	err := s.Scan(append(workflowDest(&wf), &wf.Archived)...)
 	return wf, err
 }
 

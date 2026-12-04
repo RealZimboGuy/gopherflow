@@ -23,5 +23,6 @@ type Workflow struct {
 	State            string
 	StateVars        sql.NullString
 	ParentWorkflowID sql.NullInt64
+	Priority         int // models.PriorityNormal or models.PriorityLow
 	Archived         sql.NullTime
 }
