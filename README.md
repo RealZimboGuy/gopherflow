@@ -373,8 +373,8 @@ node that has, so nodes running different versions can share a database during
 a rolling deploy.
 
 **Upgrading to 1.15.** Migration `000009` adds a `priority` column to the
-`workflow` and `workflow_archive` tables, and an index on `workflow (executor_group,
-priority, next_activation)`. Existing rows become normal priority. On a large
+`workflow` and `workflow_archive` tables, and an index for claiming by priority
+(on Postgres and SQLite it covers only claimable rows). Existing rows become normal priority. On a large
 Postgres or MySQL table the index build can take a while, so run the upgrade in
 a quiet window, and upgrade every node together. One behaviour changes: a child
 workflow now takes its parent's executor group, not the group of the node that

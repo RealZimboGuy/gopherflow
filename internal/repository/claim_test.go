@@ -112,3 +112,25 @@ func TestClaimFiltersByPriority(t *testing.T) {
 		}
 	}
 }
+
+// The claim must use the partial index over claimable rows, so finished history never sits in its range.
+func TestClaimUsesClaimableIndex(t *testing.T) {
+	repo, clock := newWorkflowRepo(t)
+	rows, err := repo.db.Query(`EXPLAIN QUERY PLAN `+claimSelectQuery(1, clock), "default", models.PriorityNormal, "A", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan strings.Builder
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(detail + "\n")
+	}
+	if !strings.Contains(plan.String(), "idx_workflow_claimable") {
+		t.Errorf("claim does not use idx_workflow_claimable:\n%s", plan.String())
+	}
+}
