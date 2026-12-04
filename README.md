@@ -20,7 +20,7 @@
 Write workflows as plain Go structs. Every state transition is persisted to a database you already run — Postgres, MySQL or SQLite — so workflows survive restarts, crashes and deploys, and resume from where they stopped. The engine, the REST API and the web console are a library you import into your own binary: no control-plane cluster, no broker, no sidecar, no separate worker fleet to operate.
 
 ```
-go get github.com/RealZimboGuy/gopherflow@v1.13.0
+go get github.com/RealZimboGuy/gopherflow@v1.14.0
 ```
 
 ## Why GopherFlow
@@ -76,7 +76,7 @@ This starts the demo application with a SQLite database, there are two workflows
         -e GFLOW_DATABASE_TYPE=SQLLITE \
         -e GFLOW_DATABASE_SQLLITE_FILE_NAME=/data/gflow.db \
         -v gflow-data:/data \
-        juliangpurse/gopherflow:1.13.0
+        juliangpurse/gopherflow:1.14.0
 
 Access the web console at http://localhost:8080/
 
@@ -104,7 +104,7 @@ your account is not writable by the container unless you say who to run as:
         -e GFLOW_DATABASE_SQLLITE_FILE_NAME=/data/gflow.db \
         -v "$(pwd):/data" \
         --user $(id -u):$(id -g) \
-        juliangpurse/gopherflow:1.13.0
+        juliangpurse/gopherflow:1.14.0
 
 ### Postgres quickstart (docker compose)
 
@@ -372,6 +372,11 @@ A node skips workflows whose type it has not registered and leaves them for a
 node that has, so nodes running different versions can share a database during
 a rolling deploy.
 
+**Upgrading to 1.14.** There is no migration. Two behaviours change: a signal
+to a `FINISHED` or `FAILED` workflow now reopens it instead of answering `409`
+(only `ERROR` still does; see "Signalling a workflow that has ended"); and a
+manual state change answers `400` for a state the workflow type does not have.
+
 **Upgrading to 1.13.** Migrations `000007` and `000008` run on start-up.
 `000007` makes `external_id` unique: where two live workflows already share an
 external id, every one but the oldest is renamed `<id>#dup-<workflow id>`
@@ -482,7 +487,7 @@ refer to the example application:  https://github.com/RealZimboGuy/gopherflow-ex
 
 ### Specific details
 
-    go get github.com/RealZimboGuy/gopherflow@v1.13.0
+    go get github.com/RealZimboGuy/gopherflow@v1.14.0
 
 a struct that extends the base 
 ```go
