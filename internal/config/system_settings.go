@@ -17,6 +17,7 @@ const ENGINE_ORPHAN_WORKFLOWS_RELEASE_AFTER = "GFLOW_ENGINE_ORPHAN_WORKFLOWS_REL
 const ENGINE_BATCH_SIZE = "GFLOW_ENGINE_BATCH_SIZE"                                         //number of workflows to pull from the database at a time
 const ENGINE_EXECUTOR_GROUP = "GFLOW_ENGINE_EXECUTOR_GROUP"                                 //the group id of the exexutor that it will process jobs from
 const ENGINE_EXECUTOR_SIZE = "GFLOW_ENGINE_EXECUTOR_SIZE"                                   //number of workers to run ie the parallel nature of the jobs
+const ENGINE_LOW_PRIORITY_MAX_PERCENT = "GFLOW_ENGINE_LOW_PRIORITY_MAX_PERCENT"             //share of the workers low-priority work may hold (queued or running), 0 pauses it, 100 is no cap; default 50
 const WEB_SESSION_EXPIRY_HOURS = "GFLOW_WEB_SESSION_EXPIRY_HOURS"
 const WEB_COOKIE_SECURE = "GFLOW_WEB_COOKIE_SECURE"                     //auto (default): Secure over HTTPS or behind an HTTPS proxy; true or false forces it
 const ENGINE_STATS_RETENTION_DAYS = "GFLOW_ENGINE_STATS_RETENTION_DAYS" //days of executor_stats rows to keep
@@ -67,6 +68,9 @@ func GetSystemSettingString(settingKey string) string {
 	}
 	if settingKey == ENGINE_EXECUTOR_SIZE {
 		return "15" // default to 5
+	}
+	if settingKey == ENGINE_LOW_PRIORITY_MAX_PERCENT {
+		return "50"
 	}
 	if settingKey == ENGINE_EXECUTOR_GROUP {
 		return "default"

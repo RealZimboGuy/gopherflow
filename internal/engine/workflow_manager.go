@@ -34,8 +34,9 @@ type WorkflowManager struct {
 	clock              core.Clock
 	builtIn            map[string]bool
 
-	inFlightMu sync.Mutex
-	inFlight   map[int64]struct{} // workflows this node has claimed and not yet finished running
+	inFlightMu  sync.Mutex
+	inFlight    map[int64]struct{} // workflows this node has claimed and not yet finished running
+	lowInFlight map[int64]struct{} // the low-priority ones among inFlight; bounded by lowPriorityCap
 
 	queue chan core.Workflow // claimed workflows waiting for a worker; made in StartEngine from ENGINE_BATCH_SIZE
 
@@ -165,7 +166,13 @@ func (wm *WorkflowManager) StartEngine(ctx context.Context, pollInterval time.Du
 	go wm.orphanLoop(ctx)
 
 	// log starting and number of workers
-	slog.Info("Starting workflow engine", "workers", config.GetSystemSettingInteger(config.ENGINE_EXECUTOR_SIZE), "queue_size", queueSize)
+	workers := config.GetSystemSettingInteger(config.ENGINE_EXECUTOR_SIZE)
+	lowPercent := config.GetSystemSettingInteger(config.ENGINE_LOW_PRIORITY_MAX_PERCENT)
+	if lowPercent < 0 || lowPercent > 100 {
+		slog.Warn("GFLOW_ENGINE_LOW_PRIORITY_MAX_PERCENT is outside 0-100 and is clamped", "value", lowPercent)
+	}
+	slog.Info("Starting workflow engine", "workers", workers, "queue_size", queueSize,
+		"low_priority_max_percent", lowPercent, "low_priority_cap", lowPriorityCap(workers, lowPercent))
 	wm.startWorkers(ctx, config.GetSystemSettingInteger(config.ENGINE_EXECUTOR_SIZE))
 
 	slog.Info("Workflow engine started", "poll_interval", pollInterval.String())
@@ -412,14 +419,35 @@ func (wm *WorkflowManager) pollAndRunWorkflows(ctx context.Context) {
 		return
 	}
 
-	// Only types this node has code for are claimed, so a node never takes (or is blocked by) work another
-	// node must run. Each id is held before its claim is written, so the orphan check never sees a claimed
-	// row it does not know about.
+	// Normal work is claimed first. Low-priority work gets only the slots left over, and never more than
+	// its cap of queued plus running workflows, so online work always keeps the rest of the workers.
+	normal := wm.claim(ctx, models.PriorityNormal, limit)
+	free := limit - normal
+	lowCap := lowPriorityCap(config.GetSystemSettingInteger(config.ENGINE_EXECUTOR_SIZE),
+		config.GetSystemSettingInteger(config.ENGINE_LOW_PRIORITY_MAX_PERCENT))
+	if lowCap >= 0 {
+		if room := lowCap - wm.lowHeld(); room < free {
+			free = room
+		}
+	}
+	if free > 0 {
+		wm.claim(ctx, models.PriorityLow, free)
+	}
+}
+
+// claim claims up to limit due workflows of the given priority and queues them, returning how many it
+// queued. Only types this node has code for are claimed, so a node never takes (or is blocked by) work
+// another node must run. Each id is held before its claim is written, so the orphan check never sees a
+// claimed row it does not know about.
+func (wm *WorkflowManager) claim(ctx context.Context, priority int, limit int) int {
 	var offered []int64
 	workflows, err := wm.WorkflowRepo.ClaimPendingWorkflows(wm.executorID, config.GetSystemSettingString(config.ENGINE_EXECUTOR_GROUP),
-		wm.registeredTypes(), models.PriorityNormal, limit, func(ids []int64) {
+		wm.registeredTypes(), priority, limit, func(ids []int64) {
 			for _, id := range ids {
 				wm.hold(id)
+				if priority == models.PriorityLow {
+					wm.markLow(id)
+				}
 			}
 			offered = append(offered, ids...)
 		})
@@ -437,8 +465,8 @@ func (wm *WorkflowManager) pollAndRunWorkflows(ctx context.Context) {
 		}
 	}
 	if err != nil {
-		slog.Error("Error claiming workflows", "error", err)
-		return
+		slog.Error("Error claiming workflows", "error", err, "priority", models.PriorityName(priority))
+		return 0
 	}
 
 	for _, wf := range *workflows {
@@ -449,6 +477,20 @@ func (wm *WorkflowManager) pollAndRunWorkflows(ctx context.Context) {
 		instance.Setup(&wf)
 		wm.queue <- instance
 	}
+	return len(*workflows)
+}
+
+// lowPriorityCap is how many low-priority workflows a node with the given number of workers may hold
+// (queued or running) at percent: the share rounded down, but at least 1 when percent is above 0. -1 means
+// no cap (percent 100 or more); percent 0 or below means none.
+func lowPriorityCap(workers, percent int) int {
+	switch {
+	case percent >= 100:
+		return -1
+	case percent <= 0 || workers <= 0:
+		return 0
+	}
+	return max(1, workers*percent/100)
 }
 
 // registeredTypes returns the workflow type names this node can run, sorted.

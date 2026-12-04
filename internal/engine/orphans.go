@@ -30,6 +30,25 @@ func (wm *WorkflowManager) unhold(id int64) {
 	wm.inFlightMu.Lock()
 	defer wm.inFlightMu.Unlock()
 	delete(wm.inFlight, id)
+	delete(wm.lowInFlight, id)
+}
+
+// markLow records that a held workflow is low priority, so it counts against the low-priority cap until it
+// is unheld.
+func (wm *WorkflowManager) markLow(id int64) {
+	wm.inFlightMu.Lock()
+	defer wm.inFlightMu.Unlock()
+	if wm.lowInFlight == nil {
+		wm.lowInFlight = map[int64]struct{}{}
+	}
+	wm.lowInFlight[id] = struct{}{}
+}
+
+// lowHeld is the number of low-priority workflows this node has claimed and not yet finished.
+func (wm *WorkflowManager) lowHeld() int {
+	wm.inFlightMu.Lock()
+	defer wm.inFlightMu.Unlock()
+	return len(wm.lowInFlight)
 }
 
 func (wm *WorkflowManager) holding(id int64) bool {
