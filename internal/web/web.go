@@ -456,6 +456,8 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		Since     string
 		SinceBar  template.CSS
 		SinceLong bool
+		// LongText: the text is clamped to two lines with a "show more" toggle.
+		LongText bool
 	}
 
 	actionRows := make([]actionVM, 0)
@@ -475,6 +477,7 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 				Name:     a.Name,
 				Text:     a.Text,
 				DateTime: a.DateTime.Local().Format("2006-01-02 15:04:05"),
+				LongText: len(a.Text) > longActionText || strings.Count(a.Text, "\n") > 1,
 			}
 			if i+1 < len(*actions) {
 				row.Since = "+" + formatSpan(gaps[i])
@@ -1670,3 +1673,6 @@ func (wc *WebController) deleteUserHandler(w http.ResponseWriter, r *http.Reques
 	// Redirect to users list
 	http.Redirect(w, r, "/users", http.StatusSeeOther)
 }
+
+// longActionText is the length past which an action's text is clamped on the details page.
+const longActionText = 160

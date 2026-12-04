@@ -222,7 +222,14 @@
                             <tr class="border-b text-gray-800 odd:bg-white even:bg-gray-50">
                                 <td class="px-4 py-2">{{ .Type }}</td>
                                 <td class="px-4 py-2">{{ .Name }}</td>
-                                <td class="px-4 py-2">{{ .Text }}</td>
+                                <td class="px-4 py-2 align-top">
+                                    {{- if .LongText }}
+                                    <div data-action-text class="line-clamp-2 break-all whitespace-pre-wrap">{{ .Text }}</div>
+                                    <button type="button" data-action-more class="text-xs text-cyan-700 hover:underline" onclick="wfToggleActionText(this)">show more</button>
+                                    {{- else }}
+                                    <div class="break-all whitespace-pre-wrap">{{ .Text }}</div>
+                                    {{- end }}
+                                </td>
                                 <td class="px-4 py-2 text-gray-500 whitespace-nowrap">{{ .DateTime }}</td>
                                 <td class="px-4 py-2">
                                     {{- if .Since }}
@@ -345,6 +352,26 @@
 
                     {{- end }}
                     <script>
+                        // Expands or clamps a long action text. On first expand, a JSON object or array at the
+                        // end of the text is pretty-printed.
+                        function wfToggleActionText(btn) {
+                            var box = btn.previousElementSibling;
+                            if (box.dataset.full === undefined) {
+                                var text = box.textContent;
+                                box.dataset.full = text;
+                                var at = text.search(/[\[{]/);
+                                if (at >= 0) {
+                                    try {
+                                        var parsed = JSON.parse(text.slice(at));
+                                        box.dataset.pretty = text.slice(0, at) + '\n' + JSON.stringify(parsed, null, 2);
+                                    } catch (e) { /* not JSON: show as is */ }
+                                }
+                            }
+                            var expanding = box.classList.contains('line-clamp-2');
+                            box.classList.toggle('line-clamp-2', !expanding);
+                            box.textContent = expanding && box.dataset.pretty ? box.dataset.pretty : box.dataset.full;
+                            btn.textContent = expanding ? 'show less' : 'show more';
+                        }
                         function wfShowTab(tab) {
                             ['actions', 'timeline', 'statevars', 'updatevar'].forEach(function (name) {
                                 var pane = document.getElementById('tab-' + name);
