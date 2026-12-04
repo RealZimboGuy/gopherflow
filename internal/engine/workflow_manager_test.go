@@ -228,7 +228,7 @@ func TestPollClaimsOnlyFreeSlotsOfRegisteredTypes(t *testing.T) {
 	var gotLimit int
 	var gotTypes []string
 	repo := &MockWorkflowRepo{
-		ClaimPendingWorkflowsFunc: func(executorID int64, group string, types []string, limit int, beforeClaim func([]int64)) (*[]domain.Workflow, error) {
+		ClaimPendingWorkflowsFunc: func(executorID int64, group string, types []string, priority int, limit int, beforeClaim func([]int64)) (*[]domain.Workflow, error) {
 			gotLimit, gotTypes = limit, types
 			return &[]domain.Workflow{}, nil
 		},

@@ -32,7 +32,7 @@ type MockWorkflowRepo struct {
 	PendingSignalsFunc                            func(id int64) ([]domain.WorkflowSignal, error)
 	ConsumeSignalsFunc                            func(id int64, vars, state string, ids []int64) error
 	WakeIfSignalledFunc                           func(id int64) error
-	ClaimPendingWorkflowsFunc                     func(executorID int64, executorGroup string, types []string, limit int, beforeClaim func([]int64)) (*[]domain.Workflow, error)
+	ClaimPendingWorkflowsFunc                     func(executorID int64, executorGroup string, types []string, priority int, limit int, beforeClaim func([]int64)) (*[]domain.Workflow, error)
 	MarkWorkflowAsScheduledForExecutionFunc       func(id int64, executorId int64, modified time.Time) bool
 	FindStuckWorkflowsFunc                        func(minutesRepair string, executorGroup string, limit int) (*[]domain.Workflow, error)
 	LockWorkflowByModifiedFunc                    func(id int64, modified time.Time) bool
@@ -156,9 +156,9 @@ func (m *MockWorkflowRepo) WakeIfSignalled(id int64) error {
 
 // ClaimPendingWorkflows uses ClaimPendingWorkflowsFunc when set; otherwise it claims the way SQLite does,
 // from FindPendingWorkflowsFunc filtered to types, one MarkWorkflowAsScheduledForExecution per row.
-func (m *MockWorkflowRepo) ClaimPendingWorkflows(executorID int64, executorGroup string, types []string, limit int, beforeClaim func([]int64)) (*[]domain.Workflow, error) {
+func (m *MockWorkflowRepo) ClaimPendingWorkflows(executorID int64, executorGroup string, types []string, priority int, limit int, beforeClaim func([]int64)) (*[]domain.Workflow, error) {
 	if m.ClaimPendingWorkflowsFunc != nil {
-		return m.ClaimPendingWorkflowsFunc(executorID, executorGroup, types, limit, beforeClaim)
+		return m.ClaimPendingWorkflowsFunc(executorID, executorGroup, types, priority, limit, beforeClaim)
 	}
 	claimed := []domain.Workflow{}
 	pending, err := m.FindPendingWorkflows(limit, executorGroup)
@@ -170,7 +170,7 @@ func (m *MockWorkflowRepo) ClaimPendingWorkflows(executorID int64, executorGroup
 		known[t] = true
 	}
 	for _, wf := range *pending {
-		if !known[wf.WorkflowType] {
+		if !known[wf.WorkflowType] || wf.Priority != priority {
 			continue
 		}
 		if beforeClaim != nil {

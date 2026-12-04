@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/RealZimboGuy/gopherflow/internal/config"
+	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow/models"
 )
 
 func TestClaimQueryPostgres(t *testing.T) {
@@ -15,7 +16,7 @@ func TestClaimQueryPostgres(t *testing.T) {
 	if !strings.Contains(q, "FOR UPDATE SKIP LOCKED") {
 		t.Errorf("query lacks FOR UPDATE SKIP LOCKED:\n%s", q)
 	}
-	if !strings.Contains(q, "workflow_type IN ($2, $3)") {
+	if !strings.Contains(q, "priority = $2") || !strings.Contains(q, "workflow_type IN ($3, $4)") {
 		t.Errorf("query lacks the type filter:\n%s", q)
 	}
 }
@@ -55,7 +56,7 @@ func TestClaimPendingWorkflowsSQLite(t *testing.T) {
 	}
 
 	var before []int64
-	got, err := repo.ClaimPendingWorkflows(7, "default", []string{"A"}, 10, func(ids []int64) { before = append(before, ids...) })
+	got, err := repo.ClaimPendingWorkflows(7, "default", []string{"A"}, models.PriorityNormal, 10, func(ids []int64) { before = append(before, ids...) })
 	if err != nil {
 		t.Fatalf("ClaimPendingWorkflows: %v", err)
 	}
@@ -79,10 +80,35 @@ func TestClaimPendingWorkflowsSQLite(t *testing.T) {
 	}
 
 	// Nothing left of type A, and an empty type list claims nothing.
-	if again, err := repo.ClaimPendingWorkflows(7, "default", []string{"A"}, 10, nil); err != nil || len(*again) != 0 {
+	if again, err := repo.ClaimPendingWorkflows(7, "default", []string{"A"}, models.PriorityNormal, 10, nil); err != nil || len(*again) != 0 {
 		t.Errorf("second claim = %v, %v; want none", again, err)
 	}
-	if none, err := repo.ClaimPendingWorkflows(7, "default", nil, 10, nil); err != nil || len(*none) != 0 {
+	if none, err := repo.ClaimPendingWorkflows(7, "default", nil, models.PriorityNormal, 10, nil); err != nil || len(*none) != 0 {
 		t.Errorf("claim with no types = %v, %v; want none", none, err)
+	}
+}
+
+func TestClaimFiltersByPriority(t *testing.T) {
+	repo, clock := newWorkflowRepo(t)
+	due := sql.NullTime{Time: clock.Now().Add(-time.Hour), Valid: true}
+	for i, p := range []int{models.PriorityNormal, models.PriorityLow, models.PriorityNormal, models.PriorityLow} {
+		wf := newWorkflow("ext-prio-" + string(rune('0'+i)))
+		wf.WorkflowType = "A"
+		wf.NextActivation = due
+		wf.Priority = p
+		if _, err := repo.Save(wf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []int{models.PriorityNormal, models.PriorityLow} {
+		got, err := repo.ClaimPendingWorkflows(7, "default", []string{"A"}, p, 10, nil)
+		if err != nil || len(*got) != 2 {
+			t.Fatalf("claim priority %d = %v, %v; want 2 rows", p, got, err)
+		}
+		for _, wf := range *got {
+			if wf.Priority != p {
+				t.Errorf("claim priority %d returned row with priority %d", p, wf.Priority)
+			}
+		}
 	}
 }

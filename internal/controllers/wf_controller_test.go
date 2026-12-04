@@ -80,7 +80,7 @@ func (m *MockWorkflowRepo) SaveSignal(*domain.WorkflowSignal) (int64, error)    
 func (m *MockWorkflowRepo) PendingSignals(int64) ([]domain.WorkflowSignal, error) { return nil, nil }
 func (m *MockWorkflowRepo) ConsumeSignals(int64, string, string, []int64) error   { return nil }
 func (m *MockWorkflowRepo) WakeIfSignalled(int64) error                           { return nil }
-func (m *MockWorkflowRepo) ClaimPendingWorkflows(int64, string, []string, int, func([]int64)) (*[]domain.Workflow, error) {
+func (m *MockWorkflowRepo) ClaimPendingWorkflows(int64, string, []string, int, int, func([]int64)) (*[]domain.Workflow, error) {
 	return &[]domain.Workflow{}, nil
 }
 func (m *MockWorkflowRepo) MarkWorkflowAsScheduledForExecution(id int64, executorId int64, modified time.Time) bool {

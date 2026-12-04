@@ -417,7 +417,7 @@ func (wm *WorkflowManager) pollAndRunWorkflows(ctx context.Context) {
 	// row it does not know about.
 	var offered []int64
 	workflows, err := wm.WorkflowRepo.ClaimPendingWorkflows(wm.executorID, config.GetSystemSettingString(config.ENGINE_EXECUTOR_GROUP),
-		wm.registeredTypes(), limit, func(ids []int64) {
+		wm.registeredTypes(), models.PriorityNormal, limit, func(ids []int64) {
 			for _, id := range ids {
 				wm.hold(id)
 			}

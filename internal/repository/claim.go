@@ -17,12 +17,12 @@ func usesSkipLocked() bool {
 	return db == config.DATABASE_TYPE_POSTGRES || db == config.DATABASE_TYPE_MYSQL
 }
 
-// claimSelectQuery selects due, unclaimed workflows of the group whose type is one of nTypes types. Bind
-// order: executor group, the types, the limit.
+// claimSelectQuery selects due, unclaimed workflows of the group and priority whose type is one of nTypes
+// types. Bind order: executor group, priority, the types, the limit.
 func claimSelectQuery(nTypes int, clock core.Clock) string {
 	in := make([]string, nTypes)
 	for i := range in {
-		in[i] = placeholder(i + 2)
+		in[i] = placeholder(i + 3)
 	}
 	q := `
 		SELECT ` + ALL_COLUMNS + `
@@ -31,9 +31,10 @@ func claimSelectQuery(nTypes int, clock core.Clock) string {
 		  AND status IN ('NEW', 'IN_PROGRESS')
 		  AND executor_id IS NULL
 		  AND executor_group = ` + placeholder(1) + `
+		  AND priority = ` + placeholder(2) + `
 		  AND workflow_type IN (` + strings.Join(in, ", ") + `)
 		ORDER BY next_activation ASC
-		LIMIT ` + placeholder(nTypes+2)
+		LIMIT ` + placeholder(nTypes+3)
 	if usesSkipLocked() {
 		q += `
 		FOR UPDATE SKIP LOCKED`
@@ -41,7 +42,7 @@ func claimSelectQuery(nTypes int, clock core.Clock) string {
 	return q
 }
 
-// ClaimPendingWorkflows claims up to limit due workflows of executorGroup whose type is in types for
+// ClaimPendingWorkflows claims up to limit due workflows of executorGroup and priority whose type is in types for
 // executorID: each comes back SCHEDULED and carrying executorID. beforeClaim, when set, is called with the
 // ids about to be claimed before the claim is written, so the caller can track them first; an id passed to
 // it that is not in the result was lost to another node.
@@ -49,13 +50,13 @@ func claimSelectQuery(nTypes int, clock core.Clock) string {
 // On Postgres and MySQL the rows are selected FOR UPDATE SKIP LOCKED and claimed in one transaction, so
 // nodes polling together take different rows instead of racing for the same ones. On SQLite each row is
 // claimed with a conditional update, as before.
-func (r *WorkflowRepository) ClaimPendingWorkflows(executorID int64, executorGroup string, types []string, limit int, beforeClaim func(ids []int64)) (*[]domain.Workflow, error) {
+func (r *WorkflowRepository) ClaimPendingWorkflows(executorID int64, executorGroup string, types []string, priority int, limit int, beforeClaim func(ids []int64)) (*[]domain.Workflow, error) {
 	claimed := []domain.Workflow{}
 	if len(types) == 0 || limit <= 0 {
 		return &claimed, nil
 	}
-	args := make([]interface{}, 0, len(types)+2)
-	args = append(args, executorGroup)
+	args := make([]interface{}, 0, len(types)+3)
+	args = append(args, executorGroup, priority)
 	for _, t := range types {
 		args = append(args, t)
 	}

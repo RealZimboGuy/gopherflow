@@ -60,7 +60,7 @@ func (r *stubRepo) SaveSignal(*domain.WorkflowSignal) (int64, error)      { retu
 func (r *stubRepo) PendingSignals(int64) ([]domain.WorkflowSignal, error) { return nil, nil }
 func (r *stubRepo) ConsumeSignals(int64, string, string, []int64) error   { return nil }
 func (r *stubRepo) WakeIfSignalled(int64) error                           { return nil }
-func (r *stubRepo) ClaimPendingWorkflows(int64, string, []string, int, func([]int64)) (*[]domain.Workflow, error) {
+func (r *stubRepo) ClaimPendingWorkflows(int64, string, []string, int, int, func([]int64)) (*[]domain.Workflow, error) {
 	return &[]domain.Workflow{}, nil
 }
 func (r *stubRepo) MarkWorkflowAsScheduledForExecution(_ int64, _ int64, _ time.Time) bool {

@@ -24,7 +24,7 @@ type WorkflowRepo interface {
 	ClearExecutorId(id int64) error
 	IncrementRetryCounterAndSetNextActivation(id int64, activation time.Time) error
 	FindPendingWorkflows(size int, executorGroup string) (*[]domain.Workflow, error)
-	ClaimPendingWorkflows(executorID int64, executorGroup string, types []string, limit int, beforeClaim func(ids []int64)) (*[]domain.Workflow, error)
+	ClaimPendingWorkflows(executorID int64, executorGroup string, types []string, priority int, limit int, beforeClaim func(ids []int64)) (*[]domain.Workflow, error)
 	SaveSignal(s *domain.WorkflowSignal) (int64, error)
 	PendingSignals(workflowID int64) ([]domain.WorkflowSignal, error)
 	ConsumeSignals(workflowID int64, stateVars string, state string, ids []int64) error
