@@ -4,7 +4,14 @@ import (
 	"time"
 )
 
-// CreateWorkflowRequest is the payload for creating a workflow.
+// CreateWorkflowRequest is the payload for creating a workflow. ExternalID, ExecutorGroup, WorkflowType and
+// BusinessKey are required.
+//
+// ExternalID identifies the workflow to your own systems and is unique: creating a workflow with an
+// ExternalID that is already taken returns the existing workflow's id and creates nothing. Derive it from the
+// business event (an order number, a message id) so a retried or duplicated request starts the workflow
+// only once. ExecutorGroup must be a group some node serves ("default" unless you set
+// GFLOW_ENGINE_EXECUTOR_GROUP). BusinessKey is a free-form label shown in the console and searchable.
 type CreateWorkflowRequest struct {
 	ExternalID    string            `json:"externalId"`
 	ExecutorGroup string            `json:"executorGroup"`

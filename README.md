@@ -540,6 +540,13 @@ the backlog in that group.
 
 refer to the example application:  https://github.com/RealZimboGuy/gopherflow-examples
 
+The package documentation (`go doc github.com/RealZimboGuy/gopherflow/pkg/gopherflow`,
+or [pkg.go.dev](https://pkg.go.dev/github.com/RealZimboGuy/gopherflow/pkg/gopherflow))
+starts with a "Which tool for which job" list and has compiled examples of the
+common patterns: waiting for a signal, reopening a finished workflow, fan-out and
+fan-in, and repairs. `go doc github.com/RealZimboGuy/gopherflow/pkg/gopherflow/core`
+lists the rules a state method must follow.
+
 ### Specific details
 
     go get github.com/RealZimboGuy/gopherflow@v1.15.1

@@ -257,9 +257,11 @@ func (a *App) StartWorkflow(ctx context.Context, req models.CreateWorkflowReques
 // req.State is not empty, the workflow moves to that state. A waiting workflow runs at once; a running one
 // picks the signal up as soon as its run ends.
 //
-// It returns ErrWorkflowNotFound for an unknown id, ErrWorkflowEnded for a FINISHED, FAILED or ERROR
-// workflow and an *InvalidSignalError for a request without a name or with a state the workflow does not
-// have.
+// A FINISHED or FAILED workflow is reopened: it runs again with a fresh retry count, from req.State when set,
+// otherwise from where it stopped. Use this to handle events that arrive after a workflow ended.
+//
+// It returns ErrWorkflowNotFound for an unknown id, ErrWorkflowEnded for a workflow in ERROR and an
+// *InvalidSignalError for a request without a name or with a state the workflow does not have.
 func (a *App) Signal(ctx context.Context, workflowID int64, req models.SignalRequest) (int64, error) {
 	return a.Manager.SendSignal(ctx, workflowID, req)
 }
@@ -288,6 +290,9 @@ func (a *App) GetWorkflowByExternalID(ctx context.Context, externalID string) (*
 // It returns the workflow after the change, ErrWorkflowNotFound, ErrWorkflowRunning while it is running,
 // ErrWorkflowBusy when it changed concurrently, or an *InvalidRequestError (unknown state, FromStates not
 // matching). The action log names the user in ctx (core.CtxKeyUsername), or "system".
+//
+// ChangeState is for repairs. To hand a workflow data or an outside event in normal operation, use Signal,
+// which is accepted while the workflow runs and reopens a workflow that has ended.
 func (a *App) ChangeState(ctx context.Context, id int64, req models.ChangeStateRequest) (*models.WorkflowApiResponse, error) {
 	return a.Manager.ChangeState(ctx, id, req)
 }
@@ -309,7 +314,8 @@ func (a *App) SetStateVariables(ctx context.Context, id int64, vars map[string]s
 
 // WaitForState polls a workflow every poll (1s when 0) until it is in one of states (any state when
 // empty) and returns it, as the createAndWait and stateAndWait requests do. Bound it with a ctx deadline;
-// it returns ctx's error when ctx ends first.
+// it returns ctx's error when ctx ends first. Prefer an end state in states, or a state the workflow waits
+// in, so the wait cannot miss a state the workflow passes through quickly.
 func (a *App) WaitForState(ctx context.Context, id int64, states []string, poll time.Duration) (*models.WorkflowApiResponse, error) {
 	return a.Manager.WaitForState(ctx, id, states, poll)
 }
