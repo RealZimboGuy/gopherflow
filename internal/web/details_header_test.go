@@ -67,3 +67,20 @@ func TestDetailsHeaderSummarisesChildren(t *testing.T) {
 		}
 	}
 }
+
+// The Actions and StateVars tables use the same text size as the rest of the page.
+func TestDetailsTablesUseSmallText(t *testing.T) {
+	tw := newTestWeb(t)
+	tw.seedDefinition(t, "DemoWorkflow")
+	id := tw.seedWorkflow(t, "ext-text-size")
+	if _, err := tw.Actions.Save(&domain.WorkflowAction{WorkflowID: id, ExecutorID: 1, Type: "LOG", Name: "n", Text: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Workflow.SaveWorkflowVariables(id, `{"k":"v"}`); err != nil {
+		t.Fatal(err)
+	}
+	body := tw.getDetails(id).Body.String()
+	if n := strings.Count(body, `<table class="min-w-full bg-white border border-gray-200 text-sm">`); n != 2 {
+		t.Errorf("tables with text-sm = %d, want 2 (Actions and StateVars)", n)
+	}
+}
