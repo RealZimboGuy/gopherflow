@@ -20,7 +20,7 @@
 Write workflows as plain Go structs. Every state transition is persisted to a database you already run — Postgres, MySQL or SQLite — so workflows survive restarts, crashes and deploys, and resume from where they stopped. The engine, the REST API and the web console are a library you import into your own binary: no control-plane cluster, no broker, no sidecar, no separate worker fleet to operate.
 
 ```
-go get github.com/RealZimboGuy/gopherflow@v1.15.2
+go get github.com/RealZimboGuy/gopherflow@v1.15.3
 ```
 
 ## Why GopherFlow
@@ -77,7 +77,7 @@ This starts the demo application with a SQLite database, there are two workflows
         -e GFLOW_DATABASE_TYPE=SQLLITE \
         -e GFLOW_DATABASE_SQLLITE_FILE_NAME=/data/gflow.db \
         -v gflow-data:/data \
-        juliangpurse/gopherflow:1.15.2
+        juliangpurse/gopherflow:1.15.3
 
 Access the web console at http://localhost:8080/
 
@@ -105,7 +105,7 @@ your account is not writable by the container unless you say who to run as:
         -e GFLOW_DATABASE_SQLLITE_FILE_NAME=/data/gflow.db \
         -v "$(pwd):/data" \
         --user $(id -u):$(id -g) \
-        juliangpurse/gopherflow:1.15.2
+        juliangpurse/gopherflow:1.15.3
 
 ### Postgres quickstart (docker compose)
 
@@ -549,7 +549,7 @@ lists the rules a state method must follow.
 
 ### Specific details
 
-    go get github.com/RealZimboGuy/gopherflow@v1.15.2
+    go get github.com/RealZimboGuy/gopherflow@v1.15.3
 
 a struct that extends the base 
 ```go
