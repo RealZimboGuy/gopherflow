@@ -401,6 +401,21 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		ParentWorkflowID sql.NullInt64
 		Archived         bool
 		Priority         string
+		// Shown in the details box; children use only StatusClass.
+		WorkflowType     string
+		ExecutorGroup    string
+		StatusClass      string
+		RetryCount       int
+		MaxRetry         int  // the type's MaxRetryCount
+		HasMaxRetry      bool // false when this node does not have the type registered
+		RetryClass       string
+		ExecutionCount   int
+		StateType        string
+		CreatedBy        string
+		CreatedAgo       string
+		ModifiedAgo      string
+		StartedAgo       string
+		NextActivationAt string
 	}
 	// Format times safely
 	formatTS := func(t time.Time) string { return t.Local().Format("2006-01-02 15:04:05") }
@@ -425,6 +440,23 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		ParentWorkflowID: wf.ParentWorkflowID,
 		Archived:         archived,
 		Priority:         models.PriorityName(wf.Priority),
+		WorkflowType:     wf.WorkflowType,
+		ExecutorGroup:    wf.ExecutorGroup,
+		StatusClass:      statusClass(wf.Status),
+		RetryCount:       wf.RetryCount,
+		ExecutionCount:   wf.ExecutionCount,
+	}
+	if !wf.Created.IsZero() {
+		wvm.CreatedAgo = friendlyTimeAgo(wf.Created)
+	}
+	if !wf.Modified.IsZero() {
+		wvm.ModifiedAgo = friendlyTimeAgo(wf.Modified)
+	}
+	if wf.Started.Valid {
+		wvm.StartedAgo = friendlyTimeAgo(wf.Started.Time)
+	}
+	if wvm.NextActivation != "-" && wf.NextActivation.Valid {
+		wvm.NextActivationAt = formatTS(wf.NextActivation.Time)
 	}
 
 	type defVM struct {
@@ -504,6 +536,7 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 			slog.Warn("Failed to parse state vars", "id", id, "error", err)
 		}
 	}
+	wvm.CreatedBy = stateVars["createdBy"]
 
 	type stateOption struct{ Name string }
 	type detailModel struct {
@@ -518,6 +551,7 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		StateVars          map[string]string
 		States             []stateOption
 		ChildWorkflows     []workflowVM
+		ChildSummary       struct{ Finished, Failed, Active int }
 		Archived           bool
 		ArchivedOn         string
 		Error              string
@@ -532,6 +566,14 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 			stateOptions = append(stateOptions, stateOption{Name: s.Name})
 			nodeTypes[s.Name] = s.StateType
 		}
+		wvm.MaxRetry, wvm.HasMaxRetry = inst.GetRetryConfig().MaxRetryCount, true
+	}
+	wvm.StateType = string(nodeTypes[wf.State])
+	switch {
+	case wvm.HasMaxRetry && wf.RetryCount > wvm.MaxRetry:
+		wvm.RetryClass = "text-red-700 font-medium"
+	case wf.RetryCount > 0:
+		wvm.RetryClass = "text-amber-700"
 	}
 	// Fallback: include current state if no states discovered
 	if len(stateOptions) == 0 && wf.State != "" {
@@ -550,6 +592,7 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 
 	// Fetch child workflows if any (live first, then archived)
 	var childWorkflowsVM []workflowVM
+	var childSummary struct{ Finished, Failed, Active int }
 	addChildren := func(children *[]domain.Workflow, childArchived bool) {
 		if children == nil {
 			return
@@ -574,7 +617,16 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 				StartedAt:        childStarted,
 				ParentWorkflowID: child.ParentWorkflowID,
 				Archived:         childArchived,
+				StatusClass:      statusClass(child.Status),
 			})
+			switch child.Status {
+			case "FINISHED":
+				childSummary.Finished++
+			case "FAILED", "ERROR":
+				childSummary.Failed++
+			default:
+				childSummary.Active++
+			}
 		}
 	}
 	if childWorkflows, err := wc.manager.WorkflowRepo.GetChildrenByParentID(wf.ID, false); err != nil {
@@ -602,6 +654,7 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		StateVars:          stateVars,
 		States:             stateOptions,
 		ChildWorkflows:     childWorkflowsVM,
+		ChildSummary:       childSummary,
 		Archived:           archived,
 		Error:              errMsg,
 	}
@@ -1676,3 +1729,19 @@ func (wc *WebController) deleteUserHandler(w http.ResponseWriter, r *http.Reques
 
 // longActionText is the length past which an action's text is clamped on the details page.
 const longActionText = 160
+
+// statusClass is the badge colour for a workflow status on the details page.
+func statusClass(status string) string {
+	switch status {
+	case "FINISHED":
+		return "bg-emerald-100 text-emerald-800"
+	case "FAILED":
+		return "bg-red-100 text-red-800"
+	case "ERROR":
+		return "bg-red-200 text-red-900"
+	case "SCHEDULED", "EXECUTING":
+		return "bg-indigo-100 text-indigo-800"
+	default: // NEW, IN_PROGRESS, LOCK
+		return "bg-sky-100 text-sky-800"
+	}
+}

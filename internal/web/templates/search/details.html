@@ -65,74 +65,92 @@
         </div>
         {{- end }}
         <div class="pb-6">
-            <section class="bg-white rounded shadow-md p-6">
-                <table class="min-w-full bg-white border border-gray-200">
-                    <tbody>
-                    <tr class="border-b">
-                        <td class="px-4 py-2 text-gray-800">ID</td>
-                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.ID }}</td>
-                    </tr>
-                    <tr class="border-b">
-                        <td class="px-4 py-2 text-gray-800">State</td>
-                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.State }}</td>
-                    </tr>
-                    <tr class="border-b">
-                        <td class="px-4 py-2 text-gray-800">Business Key</td>
-                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.BusinessKey }}</td>
-                    </tr>
-                    <tr class="border-b">
-                        <td class="px-4 py-2 text-gray-800">External ID</td>
-                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.ExternalId }}</td>
-                    </tr>
-                    <tr class="border-b">
-                        <td class="px-4 py-2 text-gray-800">Executor ID</td>
-                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.ExecutorID }}</td>
-                    </tr>
-                    <tr class="border-b">
-                        <td class="px-4 py-2 text-gray-800">Status</td>
-                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.Status }}</td>
-                    </tr>
-                    <tr class="border-b">
-                        <td class="px-4 py-2 text-gray-800">Priority</td>
-                        <td class="px-4 py-2 text-gray-800" data-priority>{{ .Workflow.Priority }}</td>
-                    </tr>
-                    <tr class="border-b">
-                        <td class="px-4 py-2 text-gray-800">Created</td>
-                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.Created }}</td>
-                    </tr>
-                    <tr class="border-b">
-                        <td class="px-4 py-2 text-gray-800">Modified</td>
-                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.Modified }}</td>
-                    </tr>
-                    <tr class="border-b">
-                        <td class="px-4 py-2 text-gray-800">NextActivation</td>
-                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.NextActivation }}</td>
-                    </tr>
-                    <tr class="border-b">
-                        <td class="px-4 py-2 text-gray-800">Started At</td>
-                        <td class="px-4 py-2 text-gray-800">{{ .Workflow.StartedAt }}</td>
-                    </tr>
-                    {{- if .Workflow.ParentWorkflowID.Valid }}
-                    <tr class="border-b">
-                        <td class="px-4 py-2 text-gray-800">Parent ID</td>
-                        <td class="px-4 py-2 text-gray-800">
-                            <a href="/details/{{ .Workflow.ParentWorkflowID.Int64 }}" class="text-blue-600 hover:text-blue-800 hover:underline">{{ .Workflow.ParentWorkflowID.Int64 }}</a>
-                        </td>
-                    </tr>
-                    {{- end }}
-                    {{- if .ChildWorkflows }}
-                    <tr class="border-b">
-                        <td class="px-4 py-2 text-gray-800">Child Workflows</td>
-                        <td class="px-4 py-2 text-gray-800">
-                            {{- range $index, $child := .ChildWorkflows }}
-                            {{- if $index }}&nbsp;&nbsp;{{- end }}
-                            <a href="/details/{{ $child.ID }}" class="text-blue-600 hover:text-blue-800 hover:underline">{{ $child.ID }}</a>{{ if $child.Archived }} <span data-archived-child class="px-2 py-0.5 text-xs rounded bg-amber-100 text-amber-800">Archived</span>{{ end }}
-                            {{- end }}
-                        </td>
-                    </tr>
-                    {{- end }}
-                    </tbody>
-                </table>
+            <section class="bg-white rounded shadow-md p-6 grid gap-x-10 gap-y-6 md:grid-cols-2" data-details-box>
+                {{- with .Workflow }}
+                <div>
+                    <h2 class="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Where it is</h2>
+                    <dl class="space-y-1.5 text-sm">
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Status</dt>
+                            <dd><span data-status="{{ .Status }}" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap {{ .StatusClass }}">{{ .Status }}</span></dd></div>
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">State</dt>
+                            <dd><span class="font-medium">{{ .State }}</span>{{ if .StateType }} <span class="text-xs text-gray-500" data-field="state-type">{{ .StateType }}</span>{{ end }}</dd></div>
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Priority</dt>
+                            <dd data-priority>{{ .Priority }}</dd></div>
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Next activation</dt>
+                            <dd>{{ if .NextActivationAt }}{{ .NextActivationAt }} <span class="text-gray-500">({{ .NextActivation }})</span>{{ else }}<span class="text-gray-400">&mdash;</span>{{ end }}</dd></div>
+                    </dl>
+                </div>
+                <div>
+                    <h2 class="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Identity</h2>
+                    <dl class="space-y-1.5 text-sm">
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">ID</dt>
+                            <dd>{{ .ID }}<button type="button" class="ml-1 text-xs text-gray-400 hover:text-gray-700" title="Copy" data-copy="{{ .ID }}">&#10697;</button></dd></div>
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Type</dt>
+                            <dd data-field="type">{{ .WorkflowType }}</dd></div>
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">External ID</dt>
+                            <dd class="break-all"><span class="font-mono">{{ .ExternalId }}</span><button type="button" class="ml-1 text-xs text-gray-400 hover:text-gray-700" title="Copy" data-copy="{{ .ExternalId }}">&#10697;</button></dd></div>
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Business key</dt>
+                            <dd class="break-words">{{ if .BusinessKey }}{{ .BusinessKey }}{{ else }}<span class="text-gray-400">&mdash;</span>{{ end }}</dd></div>
+                    </dl>
+                </div>
+                <div>
+                    <h2 class="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Execution</h2>
+                    <dl class="space-y-1.5 text-sm">
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Executor group</dt>
+                            <dd data-field="group">{{ .ExecutorGroup }}</dd></div>
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Executor</dt>
+                            <dd>{{ if .ExecutorID }}<span class="font-mono">{{ .ExecutorID }}</span>{{ else }}<span class="text-gray-400">not held by a node</span>{{ end }}</dd></div>
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Retries</dt>
+                            <dd data-field="retries" class="{{ .RetryClass }}" title="Retries of the current state{{ if .HasMaxRetry }}, against the type's maximum{{ end }}">{{ .RetryCount }}{{ if .HasMaxRetry }} / {{ .MaxRetry }}{{ end }}</dd></div>
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Executions</dt>
+                            <dd data-field="executions">{{ .ExecutionCount }}</dd></div>
+                    </dl>
+                </div>
+                <div>
+                    <h2 class="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Times</h2>
+                    <dl class="space-y-1.5 text-sm">
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Created</dt>
+                            <dd>{{ if .CreatedAgo }}{{ .Created }} <span class="text-gray-500">({{ .CreatedAgo }})</span>{{ else }}<span class="text-gray-400">&mdash;</span>{{ end }}</dd></div>
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Started</dt>
+                            <dd>{{ if .StartedAgo }}{{ .StartedAt }} <span class="text-gray-500">({{ .StartedAgo }})</span>{{ else }}<span class="text-gray-400">&mdash;</span>{{ end }}</dd></div>
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Modified</dt>
+                            <dd>{{ if .ModifiedAgo }}{{ .Modified }} <span class="text-gray-500">({{ .ModifiedAgo }})</span>{{ else }}<span class="text-gray-400">&mdash;</span>{{ end }}</dd></div>
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Created by</dt>
+                            <dd data-field="created-by">{{ if .CreatedBy }}{{ .CreatedBy }}{{ else }}<span class="text-gray-400">&mdash;</span>{{ end }}</dd></div>
+                    </dl>
+                </div>
+                {{- end }}
+                {{- if or .Workflow.ParentWorkflowID.Valid .ChildWorkflows }}
+                <div class="md:col-span-2 border-t pt-4">
+                    <h2 class="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Family</h2>
+                    <dl class="space-y-1.5 text-sm">
+                        {{- if .Workflow.ParentWorkflowID.Valid }}
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Parent</dt>
+                            <dd><a href="/details/{{ .Workflow.ParentWorkflowID.Int64 }}" class="text-cyan-700 hover:underline">{{ .Workflow.ParentWorkflowID.Int64 }}</a></dd></div>
+                        {{- end }}
+                        {{- if .ChildWorkflows }}
+                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Children</dt>
+                            <dd>{{ len .ChildWorkflows }} {{ if eq (len .ChildWorkflows) 1 }}child{{ else }}children{{ end }} &middot; <span class="text-emerald-700">{{ .ChildSummary.Finished }} finished</span>, <span class="text-red-700">{{ .ChildSummary.Failed }} failed</span>, {{ .ChildSummary.Active }} active
+                                <div class="mt-1 flex flex-wrap gap-1">
+                                    {{- range .ChildWorkflows }}
+                                    <a href="/details/{{ .ID }}" data-child-status="{{ .Status }}" title="{{ .Status }} in {{ .State }}" class="px-1.5 py-0.5 rounded text-xs hover:underline {{ .StatusClass }}">{{ .ID }}</a>{{ if .Archived }}<span data-archived-child class="px-2 py-0.5 text-xs rounded bg-amber-100 text-amber-800">Archived</span>{{ end }}
+                                    {{- end }}
+                                </div>
+                            </dd></div>
+                        {{- end }}
+                    </dl>
+                </div>
+                {{- end }}
+                <script>
+                    document.querySelectorAll('[data-copy]').forEach(function (b) {
+                        b.addEventListener('click', function () {
+                            navigator.clipboard.writeText(b.dataset.copy).then(function () {
+                                var old = b.innerHTML; b.textContent = '\u2713';
+                                setTimeout(function () { b.innerHTML = old; }, 1200);
+                            });
+                        });
+                    });
+                </script>
             </section>
         </div>
         <div class="grid grid-cols-[0.4fr_0.6fr] gap-2">
