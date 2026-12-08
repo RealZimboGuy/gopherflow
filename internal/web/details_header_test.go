@@ -23,7 +23,7 @@ func TestDetailsHeaderShowsGroupedFields(t *testing.T) {
 	}
 	body := tw.getDetails(id).Body.String()
 	for _, want := range []string{
-		"Where it is", "Identity", "Execution", "Times",
+		"Overview", "Identity", "Execution", "Times",
 		`data-field="type">DemoWorkflow`,
 		`data-field="group">billing`,
 		`data-field="retries"`, "2 / 3",
