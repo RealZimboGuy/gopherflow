@@ -102,8 +102,6 @@
                             <dd>{{ if .ExecutorID }}<span class="font-mono">{{ .ExecutorID }}</span>{{ else }}<span class="text-gray-400">not held by a node</span>{{ end }}</dd></div>
                         <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Retries</dt>
                             <dd data-field="retries" class="{{ .RetryClass }}" title="Retries of the current state{{ if .HasMaxRetry }}, against the type's maximum{{ end }}">{{ .RetryCount }}{{ if .HasMaxRetry }} / {{ .MaxRetry }}{{ end }}</dd></div>
-                        <div class="grid grid-cols-[9rem_1fr] gap-2"><dt class="text-gray-500">Executions</dt>
-                            <dd data-field="executions">{{ .ExecutionCount }}</dd></div>
                     </dl>
                 </div>
                 <div>
@@ -242,10 +240,10 @@
                                 <td class="px-4 py-2">{{ .Name }}</td>
                                 <td class="px-4 py-2 align-top">
                                     {{- if .LongText }}
-                                    <div data-action-text class="line-clamp-2 break-all whitespace-pre-wrap">{{ .Text }}</div>
+                                    <div data-action-text class="line-clamp-2 [overflow-wrap:anywhere] whitespace-pre-wrap">{{ .Text }}</div>
                                     <button type="button" data-action-more class="text-xs text-cyan-700 hover:underline" onclick="wfToggleActionText(this)">show more</button>
                                     {{- else }}
-                                    <div class="break-all whitespace-pre-wrap">{{ .Text }}</div>
+                                    <div class="[overflow-wrap:anywhere] whitespace-pre-wrap">{{ .Text }}</div>
                                     {{- end }}
                                 </td>
                                 <td class="px-4 py-2 text-gray-500 whitespace-nowrap">{{ .DateTime }}</td>

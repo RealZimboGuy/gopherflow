@@ -10,7 +10,7 @@ import (
 )
 
 // The details box groups the fields and shows what the old table left out: type, executor group, retries
-// against the type's maximum, executions, the state's type and who created the workflow.
+// against the type's maximum, the state's type and who created the workflow.
 func TestDetailsHeaderShowsGroupedFields(t *testing.T) {
 	tw := newTestWeb(t)
 	tw.seedDefinition(t, "DemoWorkflow")
@@ -18,7 +18,7 @@ func TestDetailsHeaderShowsGroupedFields(t *testing.T) {
 	if err := tw.Workflow.SaveWorkflowVariables(id, `{"createdBy":"lee"}`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tw.DB.Exec(`UPDATE workflow SET retry_count = 2, execution_count = 4, executor_group = 'billing', status = 'IN_PROGRESS' WHERE id = ?`, id); err != nil {
+	if _, err := tw.DB.Exec(`UPDATE workflow SET retry_count = 2, executor_group = 'billing', status = 'IN_PROGRESS' WHERE id = ?`, id); err != nil {
 		t.Fatal(err)
 	}
 	body := tw.getDetails(id).Body.String()
@@ -27,7 +27,6 @@ func TestDetailsHeaderShowsGroupedFields(t *testing.T) {
 		`data-field="type">DemoWorkflow`,
 		`data-field="group">billing`,
 		`data-field="retries"`, "2 / 3",
-		`data-field="executions">4`,
 		`data-field="state-type">Start`,
 		`data-field="created-by">lee`,
 		"not held by a node",
@@ -37,6 +36,9 @@ func TestDetailsHeaderShowsGroupedFields(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("details box missing %q", want)
 		}
+	}
+	if strings.Contains(body, "Executions") {
+		t.Error("Executions shown, but the engine does not count runs")
 	}
 	if strings.Contains(body, ">NextActivation<") {
 		t.Error("old label NextActivation still shown")

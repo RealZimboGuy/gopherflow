@@ -409,7 +409,6 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		MaxRetry         int  // the type's MaxRetryCount
 		HasMaxRetry      bool // false when this node does not have the type registered
 		RetryClass       string
-		ExecutionCount   int
 		StateType        string
 		CreatedBy        string
 		CreatedAgo       string
@@ -444,7 +443,6 @@ func (wc *WebController) renderDetails(w http.ResponseWriter, r *http.Request, w
 		ExecutorGroup:    wf.ExecutorGroup,
 		StatusClass:      statusClass(wf.Status),
 		RetryCount:       wf.RetryCount,
-		ExecutionCount:   wf.ExecutionCount,
 	}
 	if !wf.Created.IsZero() {
 		wvm.CreatedAgo = friendlyTimeAgo(wf.Created)

@@ -23,7 +23,7 @@ func TestDetailsClampsLongActionText(t *testing.T) {
 	if strings.Count(body, "data-action-more") != 1 {
 		t.Errorf("want exactly one show-more toggle (for the long text), got %d", strings.Count(body, "data-action-more"))
 	}
-	if !strings.Contains(body, "line-clamp-2") || !strings.Contains(body, "break-all") {
+	if !strings.Contains(body, "line-clamp-2") || !strings.Contains(body, "[overflow-wrap:anywhere]") {
 		t.Error("long action text is not clamped and breakable")
 	}
 	if !strings.Contains(body, long) {
