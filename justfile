@@ -1,4 +1,4 @@
-VERSION := "1.15.1"
+VERSION := "1.15.2"
 # just build git push
 update-version:
     @echo "Updating version to {{VERSION}}"
