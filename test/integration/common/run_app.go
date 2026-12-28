@@ -7,9 +7,8 @@ import (
 	"github.com/RealZimboGuy/gopherflow/pkg/gopherflow"
 )
 
-// RunApp runs app until the test ends and makes the test's cleanup wait for Run to return. Run drains
-// running work and then resets http.DefaultServeMux, so a test that does not wait races the next test's
-// Setup registering the same routes.
+// RunApp runs app until the test ends and waits for Run to drain running work
+// and close the database before the test finishes.
 func RunApp(t *testing.T, app *gopherflow.App) {
 	t.Helper()
 	done := make(chan struct{})

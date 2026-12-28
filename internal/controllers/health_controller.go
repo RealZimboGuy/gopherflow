@@ -19,9 +19,9 @@ func NewHealthController(db *sql.DB) *HealthController {
 	return &HealthController{DB: db}
 }
 
-// RegisterRoutes wires the HTTP routes for this controller.
-func (c *HealthController) RegisterRoutes() {
-	http.HandleFunc("GET /healthz", c.handleHealthz)
+// Routes registers this controller's routes on mux.
+func (c *HealthController) Routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /healthz", c.handleHealthz)
 }
 
 func (c *HealthController) handleHealthz(w http.ResponseWriter, r *http.Request) {

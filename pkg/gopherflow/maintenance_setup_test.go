@@ -1,7 +1,6 @@
 package gopherflow
 
 import (
-	"net/http"
 	"path/filepath"
 	"testing"
 
@@ -14,9 +13,6 @@ func setupForMaintenanceTest(t *testing.T, registry map[string]func() core.Workf
 	t.Helper()
 	t.Setenv(config.DATABASE_TYPE, config.DATABASE_TYPE_SQLLITE)
 	t.Setenv(config.DATABASE_SQLLITE_FILE_NAME, filepath.Join(t.TempDir(), "m.db"))
-	prevMux := http.DefaultServeMux
-	http.DefaultServeMux = new(http.ServeMux) // Setup registers routes; start each test clean
-	t.Cleanup(func() { http.DefaultServeMux = prevMux })
 	app := Setup(registry)
 	t.Cleanup(app.Shutdown)
 	return app

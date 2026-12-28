@@ -115,8 +115,7 @@ func TestStartupAppAndRepairWorkflow(t *testing.T) {
 		app.Shutdown()
 		cancel()
 
-		// Wait for the first app's Run to return: it resets http.DefaultServeMux on the way out, which would
-		// remove the routes of the app started below.
+		// Wait for the first app to shut down before reusing its port.
 		<-run1Done
 
 		// Make sure we use the same port for the restarted app
