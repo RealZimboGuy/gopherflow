@@ -27,9 +27,6 @@ func NewUsersController(userRepo engine.UserRepo) *UsersController {
 	}
 }
 
-// RegisterRoutes wires up the HTTP routes for this controller
-func (c *UsersController) RegisterRoutes() { c.Routes(http.DefaultServeMux) }
-
 // Routes registers this controller's routes on mux.
 func (c *UsersController) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/users", c.RequireAdmin(c.handleGetUsers))

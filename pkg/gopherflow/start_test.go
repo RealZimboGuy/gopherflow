@@ -3,7 +3,6 @@ package gopherflow
 import (
 	"context"
 	"errors"
-	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
@@ -40,9 +39,6 @@ func TestAppStartWorkflowRuns(t *testing.T) {
 	t.Setenv(config.ENGINE_CHECK_DB_INTERVAL, "200ms")
 	t.Setenv(config.MAINTENANCE_ENABLED, "false")
 	t.Setenv("HTTP_ADDR", "127.0.0.1:0")
-	prevMux := http.DefaultServeMux
-	http.DefaultServeMux = http.NewServeMux() // Setup registers its routes here; start from an empty mux
-	t.Cleanup(func() { http.DefaultServeMux = prevMux })
 
 	app := Setup(map[string]func() core.Workflow{"StartTest": func() core.Workflow { return &startTestWorkflow{} }})
 	ctx, cancel := context.WithCancel(context.Background())

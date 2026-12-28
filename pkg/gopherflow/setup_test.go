@@ -2,6 +2,7 @@ package gopherflow
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
@@ -13,9 +14,9 @@ func TestSetupWiresTheAppAgainstSQLite(t *testing.T) {
 	t.Setenv(config.DATABASE_TYPE, config.DATABASE_TYPE_SQLLITE)
 	t.Setenv(config.DATABASE_SQLLITE_FILE_NAME, filepath.Join(t.TempDir(), "setup.db"))
 
-	// Setup registers routes on the default mux; Shutdown replaces it, so
-	// restore whatever was there for any test that runs afterwards.
 	prevMux := http.DefaultServeMux
+	host := http.NewServeMux()
+	http.DefaultServeMux = host
 	t.Cleanup(func() { http.DefaultServeMux = prevMux })
 
 	registry := map[string]func() core.Workflow{}
@@ -47,7 +48,46 @@ func TestSetupWiresTheAppAgainstSQLite(t *testing.T) {
 		t.Error("migrations did not run; the seeded admin user is missing")
 	}
 
+	if _, pattern := host.Handler(httptest.NewRequest(http.MethodGet, "/healthz", nil)); pattern != "" {
+		t.Errorf("Setup registered %q on the host mux", pattern)
+	}
 	app.Shutdown()
+	if http.DefaultServeMux != host {
+		t.Error("Shutdown replaced the host mux")
+	}
+}
+
+func TestAppRoutesAreIsolated(t *testing.T) {
+	prevMux := http.DefaultServeMux
+	http.DefaultServeMux = http.NewServeMux()
+	t.Cleanup(func() { http.DefaultServeMux = prevMux })
+	http.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	t.Setenv(config.DATABASE_TYPE, config.DATABASE_TYPE_SQLLITE)
+	newApp := func() *App {
+		t.Setenv(config.DATABASE_SQLLITE_FILE_NAME, filepath.Join(t.TempDir(), "routes.db"))
+		return Setup(map[string]func() core.Workflow{})
+	}
+	first := newApp()
+	second := newApp()
+	defer second.Shutdown()
+
+	checkHealth := func(handler http.Handler, want int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		if rec.Code != want {
+			t.Errorf("GET /healthz returned %d, want %d", rec.Code, want)
+		}
+	}
+	checkHealth(first.Handler(), http.StatusOK)
+	checkHealth(http.DefaultServeMux, http.StatusNoContent)
+	first.Shutdown()
+	checkHealth(first.Handler(), http.StatusServiceUnavailable)
+	checkHealth(second.Handler(), http.StatusOK)
+	checkHealth(http.DefaultServeMux, http.StatusNoContent)
 }
 
 func TestSetupRejectsAnUnknownDatabaseType(t *testing.T) {

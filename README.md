@@ -373,6 +373,10 @@ A node skips workflows whose type it has not registered and leaves them for a
 node that has, so nodes running different versions can share a database during
 a rolling deploy.
 
+**Upgrading an embedded server.** `app.Run` now serves only GopherFlow's routes.
+If you relied on it serving handlers registered on `http.DefaultServeMux`, mount
+`app.Handler()` alongside those handlers on your own server.
+
 **Upgrading from 1.15.0.** There is no migration. A `SIGNAL` history entry now
 lists the payload's keys (`Signal received: keys approved, approver`) instead of
 the whole payload; the values are still merged into the state variables. Entries
@@ -450,10 +454,14 @@ readinessProbe:
     port: 8080
 ```
 
-GopherFlow registers its routes on Go's global `http.DefaultServeMux`. If your
-own binary also registers `GET /healthz` there, it will panic at startup with a
-duplicate-pattern error; rename yours or serve it from your own `ServeMux`.
+Each app owns its routes, so your host can also register `GET /healthz`.
+For example, to serve the app's health check at `/flow/healthz` on a host mux:
 
+```go
+mux.Handle("GET /flow/healthz", http.StripPrefix("/flow", app.Handler()))
+```
+
+`app.Handler()` is ready after `Setup`. It does not start the workflow engine.
 
 ### Performance
 

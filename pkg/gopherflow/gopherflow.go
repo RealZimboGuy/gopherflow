@@ -40,6 +40,7 @@ type App struct {
 	Manager            *engine.WorkflowManager
 	WorkflowRegistry   map[string]func() core.Workflow
 	clock              core.Clock
+	mux                *http.ServeMux
 	builtInMaintenance bool // SetupWithClock registered the framework's maintenance workflow
 	Repos              struct {
 		Workflows     *repository.WorkflowRepository
@@ -88,7 +89,7 @@ func SetupWithClock(registry map[string]func() core.Workflow, clock core.Clock) 
 		db = setupMysqlDatabase()
 	}
 
-	app := &App{DB: db}
+	app := &App{DB: db, mux: http.NewServeMux()}
 
 	// Repositories
 	app.Repos.Workflows = repository.NewWorkflowRepository(db, clock)
@@ -128,14 +129,14 @@ func SetupWithClock(registry map[string]func() core.Workflow, clock core.Clock) 
 		app.Manager.MarkBuiltIn(maintenance.WorkflowType)
 	}
 
-	controllers.NewWorkflowsController(app.Repos.Workflows, app.Repos.Actions, app.Manager, app.Repos.Users).RegisterRoutes()
+	controllers.NewWorkflowsController(app.Repos.Workflows, app.Repos.Actions, app.Manager, app.Repos.Users).Routes(app.mux)
 	actionsCtrl := controllers.NewActionsController(app.Repos.Workflows, app.Repos.Actions, app.Repos.Users)
 	actionsCtrl.ArchiveRepo = app.Repos.Archive
-	actionsCtrl.RegisterRoutes()
-	controllers.NewExecutorsController(app.Repos.Executors, app.Repos.Users).RegisterRoutes()
-	controllers.NewUsersController(app.Repos.Users).RegisterRoutes()
-	controllers.NewHealthController(app.DB).RegisterRoutes()
-	web.NewWebController(app.Manager, app.Repos.Users).RegisterRoutes()
+	actionsCtrl.Routes(app.mux)
+	controllers.NewExecutorsController(app.Repos.Executors, app.Repos.Users).Routes(app.mux)
+	controllers.NewUsersController(app.Repos.Users).Routes(app.mux)
+	controllers.NewHealthController(app.DB).Routes(app.mux)
+	web.NewWebController(app.Manager, app.Repos.Users).Routes(app.mux)
 
 	return app
 }
@@ -150,6 +151,12 @@ func (a *App) ensureMaintenance() {
 		config.GetSystemSettingString(config.ENGINE_EXECUTOR_GROUP)); err != nil {
 		slog.Error("Could not ensure the maintenance workflow exists", "error", err)
 	}
+}
+
+// Handler returns the app's REST API, web console and health check.
+// It is ready after Setup and does not start the engine or listen on a port.
+func (a *App) Handler() http.Handler {
+	return a.mux
 }
 
 // Run starts the workflow engine and HTTP server.
@@ -168,6 +175,7 @@ func (a *App) Run(ctx context.Context) error {
 
 	server := &http.Server{
 		Addr:        addr,
+		Handler:     a.Handler(),
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 
@@ -358,20 +366,14 @@ func (a *App) ListExecutors(ctx context.Context) ([]*domain.Executor, error) {
 	return a.Manager.ListExecutors(20)
 }
 
-// Shutdown closes the database connection and resets the default HTTP mux. It
-// is called automatically when the context passed to Run is cancelled.
+// Shutdown closes the database connection. It is called automatically
+// when the context passed to Run is cancelled.
 func (a *App) Shutdown() {
-	//remove any global setups to clean up resources
-	//WorkflowRegistry = make(map[string]func() core.Workflow)
-
 	// Close the DB connection
 	if a.DB != nil {
 		a.DB.Close()
 	}
 	slog.Info("DB connection closed")
-
-	// Clear the default HTTP mux to reset routes
-	http.DefaultServeMux = new(http.ServeMux)
 
 	slog.Info("Shutdown complete")
 }

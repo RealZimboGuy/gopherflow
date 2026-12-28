@@ -3,7 +3,6 @@ package gopherflow_test
 import (
 	"context"
 	"errors"
-	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
@@ -49,9 +48,6 @@ func runExampleEngine(t *testing.T) *gopherflow.App {
 	t.Setenv(config.ENGINE_CHECK_DB_INTERVAL, "200ms")
 	t.Setenv(config.MAINTENANCE_ENABLED, "false")
 	t.Setenv("HTTP_ADDR", "127.0.0.1:0")
-	prevMux := http.DefaultServeMux
-	http.DefaultServeMux = http.NewServeMux()
-	t.Cleanup(func() { http.DefaultServeMux = prevMux })
 
 	a := gopherflow.Setup(map[string]func() core.Workflow{
 		"ExpenseWorkflow":      func() core.Workflow { return &ExpenseWorkflow{} },

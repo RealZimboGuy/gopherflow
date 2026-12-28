@@ -3,7 +3,6 @@ package gopherflow
 import (
 	"context"
 	"database/sql"
-	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
@@ -31,9 +30,6 @@ func TestRunLetsTheRunningStateFinishOnCancel(t *testing.T) {
 	t.Setenv(config.ENGINE_CHECK_DB_INTERVAL, "100ms")
 	t.Setenv(config.MAINTENANCE_ENABLED, "false")
 	t.Setenv("HTTP_ADDR", "127.0.0.1:0")
-	prevMux := http.DefaultServeMux
-	http.DefaultServeMux = http.NewServeMux()
-	t.Cleanup(func() { http.DefaultServeMux = prevMux })
 
 	started := make(chan struct{})
 	app := Setup(map[string]func() core.Workflow{"Slow": func() core.Workflow { return &slowWorkflow{started: started} }})

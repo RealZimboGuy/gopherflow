@@ -8,8 +8,6 @@ import (
 	"github.com/RealZimboGuy/gopherflow/internal/controllers"
 )
 
-func (c *WebController) RegisterRoutes() { c.Routes(http.DefaultServeMux) }
-
 // Routes registers this controller's routes on mux.
 func (c *WebController) Routes(mux *http.ServeMux) {
 

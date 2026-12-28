@@ -3,7 +3,6 @@ package gopherflow
 import (
 	"context"
 	"errors"
-	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
@@ -19,9 +18,6 @@ func newLookupApp(t *testing.T) *App {
 	t.Setenv(config.DATABASE_TYPE, config.DATABASE_TYPE_SQLLITE)
 	t.Setenv(config.DATABASE_SQLLITE_FILE_NAME, filepath.Join(t.TempDir(), "lookup.db"))
 	t.Setenv(config.MAINTENANCE_ENABLED, "false")
-	prevMux := http.DefaultServeMux
-	http.DefaultServeMux = http.NewServeMux()
-	t.Cleanup(func() { http.DefaultServeMux = prevMux })
 	app := Setup(map[string]func() core.Workflow{"StartTest": func() core.Workflow { return &startTestWorkflow{} }})
 	t.Cleanup(func() { _ = app.DB.Close() })
 	return app
